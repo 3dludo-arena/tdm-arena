@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TDM Arena - Private Room</title>
+  <link rel="stylesheet" href="friends.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- FIRST-TIME PROFILE SETUP (Name + Country) -->
+  <div id="profile-modal" class="overlay hidden">
+    <div class="panel">
+      <h1>PLAYER PROFILE</h1>
+      <p style="font-size:13px; color:#cbd5e1; margin-bottom:14px;">Room join karne se pehle apna naam aur country select karo.</p>
+      <input id="player-name-input" type="text" maxlength="16" placeholder="ENTER YOUR NAME" class="modal-input" />
+      <select id="player-country-select" class="modal-input">
+        <option value="IN India">🇮🇳 India</option>
+        <option value="US USA">🇺🇸 USA</option>
+        <option value="PK Pakistan">🇵🇰 Pakistan</option>
+        <option value="BD Bangladesh">🇧🇩 Bangladesh</option>
+        <option value="NP Nepal">🇳🇵 Nepal</option>
+        <option value="AE UAE">🇦🇪 UAE</option>
+        <option value="GB UK">🇬🇧 UK</option>
+      </select>
+      <button id="save-profile-btn" class="bottom-btn btn-start" style="width:100%; margin-top:10px;">ENTER ROOM</button>
+    </div>
+  </div>
+
+  <!-- PUBG-STYLE 3D LOBBY OVERLAY -->
+  <div id="lobby-overlay">
+    <div class="room-top-bar">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <a href="index.html?mode=select" class="top-btn">&larr; BACK</a>
+        <div class="room-code-pill">
+          <span class="pill-label">ROOM</span>
+          <b id="room-code">------</b>
+          <span class="pill-count"><b id="player-count">1</b>/8</span>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button id="copy-link-btn" class="top-btn">📋 COPY LINK</button>
+        <button id="share-btn" class="top-btn btn-share">📤 SHARE</button>
+      </div>
+    </div>
+
+    <p id="share-toast" class="toast hidden">Link copied!</p>
+
+    <div class="room-bottom-bar">
+      <div class="join-inline">
+        <input id="join-code-input" type="text" maxlength="6" placeholder="JOIN CODE" />
+        <button id="join-code-btn" class="top-btn">JOIN</button>
+      </div>
+
+      <button id="lobby-mic-btn" class="bottom-btn btn-mic">🔇 MIC OFF</button>
+      <button id="ready-btn" class="bottom-btn btn-start" disabled>WAITING (1/2)</button>
+    </div>
+  </div>
+
+  <!-- Scope Overlays -->
+  <div id="scope-overlay" class="hidden">
+    <div class="scope-ring">
+      <div class="scope-line-h"></div>
+      <div class="scope-line-v"></div>
+      <div class="scope-dot"></div>
+    </div>
+  </div>
+  <div id="scope-2x-overlay" class="hidden">
+    <div class="scope-2x-ring">
+      <div class="scope-2x-dot"></div>
+      <span class="scope-label">2x</span>
+    </div>
+  </div>
+
+  <!-- Crosshair -->
+  <div id="crosshair" class="hidden">
+    <div class="ch-line ch-top"></div>
+    <div class="ch-line ch-bottom"></div>
+    <div class="ch-line ch-left"></div>
+    <div class="ch-line ch-right"></div>
+    <div id="hit-marker"></div>
+  </div>
+
+  <!-- In-Game HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-top-left">
+      <div class="stat-pill">ALIVE: <span id="alive-count">1</span>/8</div>
+      <div class="stat-pill">KILLS: <span id="kill-count">0</span></div>
+      <div class="stat-pill">LIVES: <span id="lives-count">❤️❤️❤️</span></div>
+      <div class="stat-pill cam-pill" id="cam-toggle-btn">[V] <span id="cam-mode">TPS</span></div>
+      <div class="stat-pill mic-pill" id="hud-mic-btn">🔇 MIC OFF</div>
+    </div>
+
+    <div class="hud-bottom-left">
+      <div class="hp-bar-wrap">
+        <div id="hp-bar"></div>
+        <span id="hp-text">100 / 100</span>
+      </div>
+    </div>
+
+    <div class="hud-bottom-center">
+      <div id="slot-akm" class="loadout-slot active">
+        <span class="slot-name">M416</span>
+        <span id="slot-akm-ammo" class="slot-sub">30/220</span>
+      </div>
+      <div id="slot-pistol" class="loadout-slot">
+        <span class="slot-name">PISTOL</span>
+        <span id="slot-pistol-ammo" class="slot-sub">10/40</span>
+      </div>
+      <div id="slot-sniper" class="loadout-slot">
+        <span class="slot-name">SNIPER</span>
+        <span id="slot-sniper-ammo" class="slot-sub">5/20</span>
+      </div>
+      <div id="slot-medkit" class="loadout-slot medkit-slot">
+        <span class="slot-name">HEAL</span>
+        <span id="medkit-count" class="slot-sub">x3</span>
+      </div>
+    </div>
+
+    <div class="hud-bottom-right">
+      <div id="weapon-name">M416</div>
+      <div id="ammo-display">30 / 220</div>
+    </div>
+  </div>
+
+  <!-- MOBILE TOUCH CONTROLS -->
+  <div id="mobile-controls" class="hidden">
+    <div id="joystick-zone">
+      <div id="joystick-base"><div id="joystick-stick"></div></div>
+    </div>
+    <div id="look-zone"></div>
+    <div class="mobile-buttons">
+      <button id="m-fire" class="m-btn m-fire">🔥</button>
+      <button id="m-scope" class="m-btn">🔭</button>
+      <button id="m-jump" class="m-btn">⬆️</button>
+      <button id="m-reload" class="m-btn">🔄</button>
+      <button id="m-heal" class="m-btn">➕</button>
+    </div>
+  </div>
+
+  <!-- End Screen -->
+  <div id="end-screen" class="overlay hidden">
+    <div class="panel">
+      <h1 id="end-title">MATCH OVER</h1>
+      <table id="leaderboard">
+        <thead><tr><th>Rank</th><th>Player</th><th>Kills</th><th>Status</th></tr></thead>
+        <tbody id="leaderboard-body"></tbody>
+      </table>
+      <div class="end-actions">
+        <button id="restart-btn">LOBBY</button>
+        <a href="index.html?mode=select" class="top-btn">MODES</a>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="friends.js"></script>
+</body>
+</html>

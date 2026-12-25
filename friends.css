@@ -1,0 +1,123 @@
+* {
+  box-sizing: border-box;
+  margin: 0; padding: 0;
+  user-select: none;
+  -webkit-touch-callout: none;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+}
+
+html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f17; touch-action: none; }
+#game-canvas { display: block; width: 100vw; height: 100vh; }
+.hidden { display: none !important; }
+
+/* FIRST-TIME PROFILE & END OVERLAY */
+.overlay { position: fixed; inset: 0; background: rgba(10,14,22,0.88); display: flex; align-items: center; justify-content: center; z-index: 30; backdrop-filter: blur(6px); }
+.panel { background: rgba(18,24,36,0.96); border: 2px solid #f59e0b; border-radius: 16px; padding: 22px; width: 92%; max-width: 440px; color: #fff; text-align: center; }
+.panel h1 { color: #f59e0b; margin-bottom: 10px; letter-spacing: 1px; }
+.modal-input {
+  width: 100%; padding: 12px; margin-bottom: 10px; border-radius: 10px;
+  border: 1px solid rgba(255,255,255,0.25); background: #0f172a; color: #fff;
+  font-size: 14px; font-weight: 700;
+}
+
+/* PUBG-STYLE TRANSPARENT LOBBY OVERLAY */
+#lobby-overlay {
+  position: fixed; inset: 0;
+  pointer-events: none;
+  z-index: 20;
+  display: flex; flex-direction: column; justify-content: space-between;
+  padding: 14px;
+}
+
+.room-top-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; pointer-events: auto; }
+.room-code-pill {
+  background: rgba(15, 23, 42, 0.88);
+  border: 2px solid #f59e0b;
+  border-radius: 12px; padding: 6px 14px; color: #fff;
+  display: flex; align-items: center; gap: 10px;
+}
+.pill-label { font-size: 11px; color: #94a3b8; font-weight: 700; letter-spacing: 1px; }
+#room-code { font-size: 20px; letter-spacing: 3px; color: #4ade80; }
+.pill-count { font-size: 13px; color: #f59e0b; font-weight: 800; }
+
+.top-actions { display: flex; gap: 8px; }
+.top-btn {
+  background: rgba(15, 23, 42, 0.85); color: #fff; text-decoration: none;
+  border: 1px solid rgba(255,255,255,0.2); padding: 8px 14px; border-radius: 10px;
+  font-size: 12px; font-weight: 800; cursor: pointer;
+}
+.btn-share { background: linear-gradient(135deg, #25d366, #128c7e); border: none; }
+
+.toast { align-self: center; background: rgba(22, 163, 74, 0.92); color: #fff; padding: 6px 14px; border-radius: 20px; font-size: 12px; font-weight: 700; }
+
+.room-bottom-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; pointer-events: auto; }
+.join-inline { display: flex; gap: 6px; }
+.join-inline input {
+  width: 120px; padding: 9px 10px; border-radius: 10px;
+  border: 1px solid rgba(255,255,255,0.25); background: rgba(15,23,42,0.85);
+  color: #fff; text-transform: uppercase; letter-spacing: 2px; font-weight: 700; font-size: 12px;
+}
+
+.bottom-btn { border: none; border-radius: 12px; padding: 12px 22px; font-size: 14px; font-weight: 800; letter-spacing: 1px; cursor: pointer; color: #fff; }
+.btn-mic { background: rgba(15,23,42,0.88); border: 1px solid #f87171; color: #f87171; }
+.btn-mic.active { background: #16a34a; border-color: #4ade80; color: #fff; }
+.btn-start { background: linear-gradient(135deg, #f59e0b, #ea580c); box-shadow: 0 4px 16px rgba(234,88,12,0.45); }
+.btn-start:disabled { background: #334155; color: #94a3b8; box-shadow: none; cursor: not-allowed; }
+
+#leaderboard { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13px; }
+#leaderboard th, #leaderboard td { padding: 6px; border-bottom: 1px solid rgba(255,255,255,0.12); }
+.end-actions { display: flex; justify-content: center; gap: 10px; }
+.end-actions button { background: #f59e0b; color: #fff; border: none; padding: 10px 20px; border-radius: 8px; font-weight: 800; cursor: pointer; }
+
+/* In-Game HUD */
+#hud { position: fixed; inset: 0; pointer-events: none; z-index: 12; color: #fff; }
+.hud-top-left { position: absolute; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.stat-pill { background: rgba(15,23,42,0.78); padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 700; pointer-events: auto; }
+.cam-pill { color: #38bdf8; cursor: pointer; }
+.mic-pill { color: #f87171; cursor: pointer; border: 1px solid rgba(248,113,113,0.4); }
+.mic-pill.active { color: #4ade80; border-color: #22c55e; background: rgba(22,163,74,0.28); }
+
+.hud-bottom-left { position: absolute; bottom: 14px; left: 14px; }
+.hp-bar-wrap { width: 170px; height: 20px; background: rgba(15,23,42,0.85); border-radius: 6px; overflow: hidden; position: relative; }
+#hp-bar { height: 100%; width: 100%; background: #22c55e; }
+#hp-text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; }
+
+.hud-bottom-center { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: auto; }
+.loadout-slot { background: rgba(15,23,42,0.84); border: 2px solid rgba(255,255,255,0.2); border-radius: 8px; padding: 5px 10px; text-align: center; cursor: pointer; }
+.loadout-slot.active { border-color: #f59e0b; background: rgba(245,158,11,0.25); }
+.slot-name { display: block; font-size: 11px; font-weight: 800; }
+.slot-sub { font-size: 10px; color: #cbd5e1; }
+
+.hud-bottom-right { position: absolute; bottom: 14px; right: 14px; text-align: right; background: rgba(15,23,42,0.78); padding: 6px 12px; border-radius: 8px; }
+#weapon-name { font-size: 12px; font-weight: 800; color: #f59e0b; }
+#ammo-display { font-size: 18px; font-weight: 800; }
+
+/* Crosshair & Scopes */
+#crosshair { position: fixed; top: 50%; left: 50%; width: 22px; height: 22px; transform: translate(-50%,-50%); pointer-events: none; z-index: 10; }
+.ch-line { position: absolute; background: #22c55e; }
+.ch-top { width: 2px; height: 6px; top: 0; left: 10px; }
+.ch-bottom { width: 2px; height: 6px; bottom: 0; left: 10px; }
+.ch-left { width: 6px; height: 2px; left: 0; top: 10px; }
+.ch-right { width: 6px; height: 2px; right: 0; top: 10px; }
+#hit-marker { position: absolute; inset: 4px; border: 2px solid #ef4444; transform: rotate(45deg); opacity: 0; }
+
+#scope-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 11; background: radial-gradient(circle at center, transparent 34%, rgba(0,0,0,0.94) 38%); display: flex; align-items: center; justify-content: center; }
+.scope-ring { width: 64vmin; height: 64vmin; border-radius: 50%; border: 3px solid rgba(255,255,255,0.45); position: relative; }
+.scope-line-h { position: absolute; top: 50%; left: 0; right: 0; height: 1.5px; background: #000; }
+.scope-line-v { position: absolute; left: 50%; top: 0; bottom: 0; width: 1.5px; background: #000; }
+.scope-dot { position: absolute; top: 50%; left: 50%; width: 6px; height: 6px; background: #ef4444; border-radius: 50%; transform: translate(-50%,-50%); }
+
+#scope-2x-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 11; background: radial-gradient(circle at center, transparent 18%, rgba(0,0,0,0.48) 38%); display: flex; align-items: center; justify-content: center; }
+.scope-2x-ring { width: 34vmin; height: 34vmin; border-radius: 50%; border: 3px solid rgba(255,255,255,0.65); position: relative; }
+.scope-2x-dot { position: absolute; top: 50%; left: 50%; width: 6px; height: 6px; background: #22c55e; border-radius: 50%; transform: translate(-50%,-50%); }
+.scope-label { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); font-size: 11px; font-weight: 800; color: #f59e0b; }
+
+/* MOBILE TOUCH CONTROLS */
+#mobile-controls { position: fixed; inset: 0; pointer-events: none; z-index: 14; }
+#joystick-zone { position: absolute; bottom: 58px; left: 18px; width: 130px; height: 130px; pointer-events: auto; }
+#joystick-base { width: 110px; height: 110px; border-radius: 50%; background: rgba(255,255,255,0.14); border: 2px solid rgba(255,255,255,0.35); position: relative; }
+#joystick-stick { width: 46px; height: 46px; border-radius: 50%; background: rgba(245,158,11,0.85); position: absolute; top: 32px; left: 32px; }
+#look-zone { position: absolute; top: 0; right: 0; width: 55%; height: 100%; pointer-events: auto; }
+.mobile-buttons { position: absolute; bottom: 64px; right: 16px; display: grid; grid-template-columns: repeat(2, 54px); gap: 10px; pointer-events: auto; }
+.m-btn { width: 54px; height: 54px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.4); background: rgba(15,23,42,0.65); color: #fff; font-size: 20px; display: flex; align-items: center; justify-content: center; }
+.m-fire { background: rgba(239,68,68,0.85); grid-column: span 2; width: 118px; border-radius: 28px; }

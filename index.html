@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TDM Arena - 3D Last Man Standing</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- 1. DISCLAIMER / DEVELOPER SCREEN -->
+  <div id="disclaimer-screen" class="overlay">
+    <div class="panel disclaimer-panel">
+      <div class="badge">GUIDANCE &amp; DISCLAIMER</div>
+      <h1>TDM ARENA</h1>
+      <p class="disclaimer-text">
+        This is a purely fictional 3D action game created for entertainment purposes only.
+        All characters, weapons, and matches are simulated. Please take regular breaks while playing.
+      </p>
+      <div class="dev-box">
+        <div class="dev-label">DEVELOPED BY</div>
+        <div class="dev-name">Sahil Kumar</div>
+        <div class="dev-studio">Shadiva Studio</div>
+      </div>
+      <div class="disclaimer-footer">
+        <span id="disclaimer-timer">Auto-entering in 5s...</span>
+        <button id="enter-btn">ENTER / SKIP &rarr;</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1.5 PROFILE POPUP -->
+  <div id="profile-modal" class="overlay hidden">
+    <div class="panel profile-panel">
+      <div class="badge">PLAYER PROFILE</div>
+      <h1>FIGHTER PROFILE</h1>
+      <p class="disclaimer-text">Enter your fighter name and select your country to continue.</p>
+      <div class="form-group">
+        <label for="player-name-input">PLAYER NAME</label>
+        <input id="player-name-input" type="text" maxlength="16" placeholder="e.g. Shadow_07" />
+      </div>
+      <div class="form-group">
+        <label for="player-country-select">COUNTRY</label>
+        <select id="player-country-select">
+          <option value="🇮🇳 India">🇮🇳 India</option>
+          <option value="🇺🇸 United States">🇺🇸 United States</option>
+          <option value="🇬🇧 United Kingdom">🇬🇧 United Kingdom</option>
+          <option value="🇧🇷 Brazil">🇧🇷 Brazil</option>
+          <option value="🇷🇺 Russia">🇷🇺 Russia</option>
+          <option value="🇯🇵 Japan">🇯🇵 Japan</option>
+          <option value="🇰🇷 South Korea">🇰🇷 South Korea</option>
+          <option value="🇩🇪 Germany">🇩🇪 Germany</option>
+          <option value="🇫🇷 France">🇫🇷 France</option>
+          <option value="🇦🇪 UAE">🇦🇪 UAE</option>
+          <option value="🇮🇩 Indonesia">🇮🇩 Indonesia</option>
+          <option value="🇨🇦 Canada">🇨🇦 Canada</option>
+          <option value="🇦🇺 Australia">🇦🇺 Australia</option>
+          <option value="🌍 Global">🌍 Global</option>
+        </select>
+      </div>
+
+      <div class="profile-stats-grid">
+        <div class="p-stat"><span>MATCHES</span><b id="stat-matches">0</b></div>
+        <div class="p-stat"><span>TOTAL KILLS</span><b id="stat-kills">0</b></div>
+        <div class="p-stat"><span>HIGHEST</span><b id="stat-highest">0</b></div>
+        <div class="p-stat"><span>K/D RATIO</span><b id="stat-kd">0.00</b></div>
+      </div>
+
+      <button id="save-profile-btn">SAVE &amp; CONTINUE &rarr;</button>
+    </div>
+  </div>
+
+  <!-- 2. MODE SELECT SCREEN -->
+  <div id="mode-screen" class="overlay hidden">
+    <div id="profile-badge" class="profile-corner" title="Click to view/edit profile">
+      <div class="profile-avatar">🎮</div>
+      <div class="profile-info">
+        <div id="profile-display-name" class="profile-name">Player</div>
+        <div id="profile-display-country" class="profile-country">🇮🇳 India</div>
+      </div>
+    </div>
+
+    <div class="mode-container">
+      <h1 class="mode-title">SELECT GAME MODE</h1>
+      <div class="mode-grid">
+        <div id="mode-friends" class="mode-card">
+          <div class="mode-icon">👥</div>
+          <h2>PLAY WITH FRIENDS</h2>
+          <p>Create or join a private TDM room with your squad.</p>
+          <span class="mode-tag">PLAY NOW</span>
+        </div>
+
+        <div id="mode-rush" class="mode-card mode-card-hot">
+          <div class="mode-icon">🔥</div>
+          <h2>RUSH</h2>
+          <p>25 Fighters &bull; 3 Lives Each &bull; Last Man Standing</p>
+          <span class="mode-tag hot">PLAY NOW</span>
+        </div>
+      </div>
+      <p id="mode-toast" class="mode-toast hidden">Friends Room feature jaldi aa raha hai! Abhi RUSH try karo.</p>
+    </div>
+  </div>
+
+  <!-- 3. WAITING ROOM TOP COUNTDOWN -->
+  <div id="waiting-hud" class="hidden">
+    <div class="waiting-top-bar">
+      <span class="waiting-label">WAITING ROOM</span>
+      <span class="waiting-count">MATCH STARTS IN: <b id="waiting-timer">12</b>s</span>
+      <span class="waiting-players">FIGHTERS: <b id="waiting-players-count">25</b>/25</span>
+    </div>
+    <div class="waiting-hint"><b>WASD</b> Move &bull; <b>Mouse / ← →</b> Rotate &bull; <b>Space</b> Jump</div>
+  </div>
+
+  <!-- Sniper 8x Scope Overlay -->
+  <div id="scope-overlay" class="hidden">
+    <div class="scope-ring">
+      <div class="scope-line-h"></div>
+      <div class="scope-line-v"></div>
+      <div class="scope-dot"></div>
+    </div>
+  </div>
+
+  <!-- AKM 2x Scope Overlay -->
+  <div id="scope-2x-overlay" class="hidden">
+    <div class="scope-2x-ring">
+      <div class="scope-2x-dot"></div>
+      <span class="scope-label">2x</span>
+    </div>
+  </div>
+
+  <!-- Crosshair -->
+  <div id="crosshair" class="hidden">
+    <div class="ch-line ch-top"></div>
+    <div class="ch-line ch-bottom"></div>
+    <div class="ch-line ch-left"></div>
+    <div class="ch-line ch-right"></div>
+    <div id="hit-marker"></div>
+  </div>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-top-left">
+      <div class="stat-pill">ALIVE: <span id="alive-count">25</span>/25</div>
+      <div class="stat-pill">KILLS: <span id="kill-count">0</span></div>
+      <div class="stat-pill">LIVES: <span id="lives-count">❤️❤️❤️</span></div>
+      <div class="stat-pill fps-pill">FPS: <span id="fps-count">60</span></div>
+      <div class="stat-pill cam-pill">[V] <span id="cam-mode">TPS</span></div>
+    </div>
+
+    <div id="shield-badge" class="hidden">🛡️ SPAWN SHIELD ACTIVE</div>
+
+    <div id="kill-feed"></div>
+
+    <div class="hud-bottom-left">
+      <div class="hp-bar-wrap">
+        <div id="hp-bar"></div>
+        <span id="hp-text">100 / 100</span>
+      </div>
+    </div>
+
+    <!-- Bottom Center Loadout -->
+    <div class="hud-bottom-center">
+      <div id="slot-akm" class="loadout-slot active">
+        <span class="slot-key">1</span>
+        <svg class="gun-svg" viewBox="0 0 120 40" fill="none">
+          <path d="M8 22L28 20H78L88 18H106V22H88L84 26H68L64 36H56L58 26H46L44 38H34L36 26H22L10 32L8 22Z" fill="#e2e8f0"/>
+          <path d="M8 22L24 20V27L10 32L8 22Z" fill="#b45309"/>
+          <path d="M56 26H64L68 38C63 39 58 37 56 32V26Z" fill="#b45309"/>
+          <rect x="92" y="13" width="3" height="6" fill="#94a3b8"/>
+          <rect x="106" y="19" width="10" height="2" fill="#94a3b8"/>
+        </svg>
+        <span class="slot-name">AKM</span>
+        <span id="slot-akm-ammo" class="slot-sub">30/220</span>
+      </div>
+
+      <div id="slot-pistol" class="loadout-slot">
+        <span class="slot-key">2</span>
+        <svg class="gun-svg pistol-svg" viewBox="0 0 90 40" fill="none">
+          <path d="M18 12H68V20H40L36 36H22L25 22H18V12Z" fill="#e2e8f0"/>
+          <rect x="24" y="23" width="9" height="11" rx="1" fill="#b45309"/>
+          <rect x="68" y="14" width="6" height="4" fill="#94a3b8"/>
+          <rect x="22" y="9" width="5" height="3" fill="#94a3b8"/>
+        </svg>
+        <span class="slot-name">PISTOL</span>
+        <span id="slot-pistol-ammo" class="slot-sub">10/40</span>
+      </div>
+
+      <div id="slot-sniper" class="loadout-slot">
+        <span class="slot-key">3</span>
+        <svg class="gun-svg" viewBox="0 0 130 40" fill="none">
+          <path d="M4 22L24 20H118V23H84L80 28H64L60 35H52L54 26H38L34 26H20L6 30L4 22Z" fill="#e2e8f0"/>
+          <rect x="44" y="10" width="28" height="6" rx="2" fill="#94a3b8"/>
+          <rect x="118" y="20" width="10" height="3" fill="#94a3b8"/>
+          <rect x="8" y="22" width="16" height="6" fill="#475569"/>
+        </svg>
+        <span class="slot-name">SNIPER</span>
+        <span id="slot-sniper-ammo" class="slot-sub">5/20</span>
+      </div>
+
+      <div id="slot-medkit" class="loadout-slot medkit-slot">
+        <span class="slot-key">H</span>
+        <svg class="med-svg" viewBox="0 0 40 40" fill="none">
+          <rect x="5" y="9" width="30" height="24" rx="4" fill="#0ea5e9"/>
+          <rect x="14" y="4" width="12" height="6" rx="2" stroke="#e0f2fe" stroke-width="2.5"/>
+          <rect x="18" y="14" width="4" height="14" rx="1" fill="#fff"/>
+          <rect x="13" y="19" width="14" height="4" rx="1" fill="#fff"/>
+        </svg>
+        <span class="slot-name">MEDKIT</span>
+        <span id="medkit-count" class="slot-sub">x3</span>
+      </div>
+    </div>
+
+    <div class="hud-bottom-right">
+      <div id="weapon-name">AKM</div>
+      <div id="ammo-display">30 / 220</div>
+      <div class="weapon-hint">[R] Reload &nbsp;|&nbsp; [RMB/Z] Scope &nbsp;|&nbsp; [V] TPS/FPS</div>
+    </div>
+  </div>
+
+  <!-- Respawn Banner -->
+  <div id="respawn-banner" class="hidden">
+    YOU DIED! Respawning in <span id="respawn-timer">3</span>...
+  </div>
+
+  <!-- Top 10 Game Over / Win Screen -->
+  <div id="end-screen" class="overlay hidden">
+    <div class="panel end-panel">
+      <h1 id="end-title">MATCH OVER</h1>
+      <p id="end-subtitle">Top 10 Fighters Ranking</p>
+      <table id="leaderboard">
+        <thead>
+          <tr>
+            <th>Rank</th>
+            <th>Player</th>
+            <th>Kills</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="leaderboard-body"></tbody>
+      </table>
+      <div class="end-actions">
+        <button id="restart-btn">PLAY AGAIN</button>
+        <button id="menu-btn" class="btn-secondary">MODES</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>
