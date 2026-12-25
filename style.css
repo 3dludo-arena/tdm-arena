@@ -61,20 +61,34 @@ html, body {
   margin-bottom: 14px;
 }
 
-/* ================== DISCLAIMER SCREEN ================== */
+/* ================== DISCLAIMER SCREEN (FIXED) ================== */
+#disclaimer-screen .panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
 #disclaimer-screen h1 {
   color: #f59e0b;
   font-size: 28px;
-  margin-bottom: 10px;
+  margin-bottom: 6px;
 }
 
 #disclaimer-timer {
+  display: block !important;
+  width: 100%;
+  text-align: center;
   font-size: 13px;
   color: #94a3b8;
-  margin: 12px 0;
+  margin: 10px 0 6px !important;
 }
 
 #enter-btn {
+  display: block !important;
+  margin: 6px auto 0 !important;
+  width: 80%;
+  max-width: 240px;
   background: linear-gradient(135deg, #f59e0b, #ea580c);
   color: #fff;
   border: none;
@@ -128,12 +142,27 @@ html, body {
   color: #cbd5e1;
 }
 
-/* ================== PROFILE MODAL ================== */
+/* ================== PROFILE MODAL (FIXED) ================== */
+#profile-modal .panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#profile-modal label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  letter-spacing: 0.8px;
+  margin-top: 4px;
+}
+
 #profile-modal input,
 #profile-modal select {
   width: 100%;
   padding: 12px;
-  margin-bottom: 10px;
+  margin-bottom: 4px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.25);
   background: #0f172a;
@@ -144,6 +173,7 @@ html, body {
 
 #save-profile-btn {
   width: 100%;
+  margin-top: 10px !important;
   background: linear-gradient(135deg, #f59e0b, #ea580c);
   color: #fff;
   border: none;
@@ -154,11 +184,12 @@ html, body {
   cursor: pointer;
 }
 
-.stats-grid {
+.stats-grid,
+.profile-stats {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-  margin: 12px 0;
+  gap: 10px;
+  margin: 10px 0;
 }
 
 .stat-box {
@@ -177,6 +208,17 @@ html, body {
 .stat-box b {
   font-size: 16px;
   color: #facc15;
+}
+
+#stat-matches,
+#stat-kills,
+#stat-highest,
+#stat-kd {
+  display: inline-block;
+  margin-left: 8px !important;
+  color: #facc15 !important;
+  font-weight: 800;
+  font-size: 15px;
 }
 
 /* ================== MODE SELECT SCREEN ================== */
