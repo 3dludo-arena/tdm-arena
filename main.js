@@ -78,8 +78,13 @@ const ammoDisplayEl = document.getElementById('ammo-display');
 const killFeedEl = document.getElementById('kill-feed');
 const endTitleEl = document.getElementById('end-title');
 const leaderboardBodyEl = document.getElementById('leaderboard-body');
+const mobileControlsEl = document.getElementById('mobile-controls');
 
 // ================== STATE ==================
+const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+let joyX = 0;
+let joyY = 0;
+
 let playerProfile = JSON.parse(localStorage.getItem('tdm_profile') || 'null');
 let gameState = 'disclaimer';
 let disclaimerLeft = 5;
@@ -92,7 +97,7 @@ let fighters = [];
 let player = null;
 let eliminationOrder = [];
 let tracers = [];
-let fpsGunRig = null; // Declared early to avoid ReferenceError
+let fpsGunRig = null;
 
 const sniperAudio = new Audio('./sniper%20sound.mp3');
 
@@ -126,6 +131,7 @@ function openModeScreen() {
   endScreen.classList.add('hidden');
   hud.classList.add('hidden');
   crosshair.classList.add('hidden');
+  if (mobileControlsEl) mobileControlsEl.classList.add('hidden');
   modeScreen.classList.remove('hidden');
   isScopeOpen = false;
   if (fpsGunRig) fpsGunRig.visible = false;
@@ -178,8 +184,6 @@ saveProfileBtn.addEventListener('click', () => {
 
 if (profileBadge) {
   profileBadge.style.cursor = 'pointer';
-  profileBadge.style.position = 'relative';
-  profileBadge.style.zIndex = '999';
   profileBadge.addEventListener('click', (e) => {
     e.stopPropagation();
     playerNameInput.value = playerProfile ? playerProfile.name : '';
@@ -746,6 +750,7 @@ function enterWaitingRoom() {
   crosshair.classList.add('hidden');
   scopeOverlay.classList.add('hidden');
   scope2xOverlay.classList.add('hidden');
+  if (mobileControlsEl) mobileControlsEl.classList.add('hidden');
   waitingHud.classList.remove('hidden');
   isScopeOpen = false;
   if (fpsGunRig) fpsGunRig.visible = false;
@@ -754,7 +759,7 @@ function enterWaitingRoom() {
   waitingTimeLeft = 12;
   waitingTimerEl.textContent = waitingTimeLeft;
   gameState = 'waiting';
-  canvas.requestPointerLock?.();
+  if (!isTouchDevice) canvas.requestPointerLock?.();
 
   clearInterval(waitingInterval);
   waitingInterval = setInterval(() => {
@@ -771,6 +776,7 @@ function deployToArena() {
   waitingHud.classList.add('hidden');
   hud.classList.remove('hidden');
   crosshair.classList.remove('hidden');
+  if (isTouchDevice && mobileControlsEl) mobileControlsEl.classList.remove('hidden');
   killFeedEl.innerHTML = '';
 
   fighters.forEach((f) => {
@@ -783,7 +789,7 @@ function deployToArena() {
   });
 
   gameState = 'playing';
-  if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
+  if (!isTouchDevice && document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
 }
 
 // ================== SHOOTING & RULES ==================
@@ -917,6 +923,7 @@ function endMatch(title, winner = null) {
   gameState = 'ended';
   isScopeOpen = false;
   if (fpsGunRig) fpsGunRig.visible = false;
+  if (mobileControlsEl) mobileControlsEl.classList.add('hidden');
   document.exitPointerLock?.();
   hud.classList.add('hidden');
   crosshair.classList.add('hidden');
@@ -995,7 +1002,7 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('keyup', (e) => (keys[e.code] = false));
 window.addEventListener('mousedown', (e) => {
-  if (e.button === 0 && (gameState === 'playing' || gameState === 'waiting')) {
+  if (e.button === 0 && (gameState === 'playing' || gameState === 'waiting') && !isTouchDevice) {
     if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
     mouseDown = true;
   } else if (e.button === 2 && gameState === 'playing') {
@@ -1003,7 +1010,7 @@ window.addEventListener('mousedown', (e) => {
   }
 });
 window.addEventListener('mouseup', (e) => {
-  if (e.button === 0) mouseDown = false;
+  if (e.button === 0 && !isTouchDevice) mouseDown = false;
 });
 window.addEventListener('mousemove', (e) => {
   if ((gameState !== 'playing' && gameState !== 'waiting') || document.pointerLockElement !== canvas || !player) return;
@@ -1071,6 +1078,8 @@ function updatePlayer(dt) {
   if (keys['KeyS']) move.sub(forward);
   if (keys['KeyD']) move.add(right);
   if (keys['KeyA']) move.sub(right);
+  if (Math.abs(joyY) > 0.08) move.addScaledVector(forward, -joyY);
+  if (Math.abs(joyX) > 0.08) move.addScaledVector(right, joyX);
 
   const speed = keys['ShiftLeft'] ? 13 : 9;
   const isMoving = move.lengthSq() > 0;
@@ -1329,3 +1338,68 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
+
+// ================== MOBILE TOUCH CONTROLS (RUSH MODE) ==================
+if (isTouchDevice && mobileControlsEl) {
+  const jZone = document.getElementById('joystick-zone');
+  const stick = document.getElementById('joystick-stick');
+  if (jZone && stick) {
+    jZone.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      const rect = jZone.getBoundingClientRect();
+      const t = e.touches[0];
+      let dx = t.clientX - (rect.left + rect.width / 2);
+      let dy = t.clientY - (rect.top + rect.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > 34) { dx = (dx / d) * 34; dy = (dy / d) * 34; }
+      stick.style.transform = `translate(${dx}px, ${dy}px)`;
+      joyX = dx / 34;
+      joyY = dy / 34;
+    }, { passive: false });
+    jZone.addEventListener('touchend', () => {
+      joyX = 0; joyY = 0;
+      stick.style.transform = 'translate(0,0)';
+    });
+  }
+
+  let lastTouchX = null, lastTouchY = null;
+  const lookZone = document.getElementById('look-zone');
+  if (lookZone) {
+    lookZone.addEventListener('touchstart', (e) => {
+      lastTouchX = e.touches[0].clientX;
+      lastTouchY = e.touches[0].clientY;
+    });
+    lookZone.addEventListener('touchmove', (e) => {
+      if (!player || lastTouchX === null) return;
+      const dx = e.touches[0].clientX - lastTouchX;
+      const dy = e.touches[0].clientY - lastTouchY;
+      lastTouchX = e.touches[0].clientX;
+      lastTouchY = e.touches[0].clientY;
+      player.yaw -= dx * 0.006;
+      mousePitch = Math.max(-0.5, Math.min(0.6, mousePitch + dy * 0.004));
+    });
+    lookZone.addEventListener('touchend', () => { lastTouchX = null; });
+  }
+
+  document.getElementById('m-fire')?.addEventListener('touchstart', (e) => { e.preventDefault(); mouseDown = true; });
+  document.getElementById('m-fire')?.addEventListener('touchend', () => { mouseDown = false; });
+  document.getElementById('m-scope')?.addEventListener('touchstart', (e) => { e.preventDefault(); isScopeOpen = !isScopeOpen; });
+  document.getElementById('m-jump')?.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (player && player.onGround) { player.velY = 7.8; player.onGround = false; }
+  });
+  document.getElementById('m-reload')?.addEventListener('touchstart', (e) => { e.preventDefault(); if (player) startReload(player); });
+  document.getElementById('m-heal')?.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (player && player.medkits > 0 && player.hp < MAX_HP) {
+      player.medkits--;
+      player.hp = Math.min(MAX_HP, player.hp + 50);
+      playHealSound();
+    }
+  });
+}
+
+// Allow tapping weapon slots on mobile
+if (slotAkmEl) slotAkmEl.addEventListener('click', () => { if (player) { player.currentWeapon = 'akm'; player.reloadTimer = 0; updateWeaponVisibility(player); } });
+if (slotPistolEl) slotPistolEl.addEventListener('click', () => { if (player) { player.currentWeapon = 'pistol'; player.reloadTimer = 0; updateWeaponVisibility(player); } });
+if (slotSniperEl) slotSniperEl.addEventListener('click', () => { if (player) { player.currentWeapon = 'sniper'; player.reloadTimer = 0; updateWeaponVisibility(player); } });
