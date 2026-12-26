@@ -120,10 +120,19 @@ function playShotSound(isAkm) {
   osc.start(now); osc.stop(now + 0.15);
 }
 
-// ================== MIC ==================
+// ================== MIC & WEBRTC VOICE CHAT ==================
 let micStream = null, micEnabled = false;
 const lobbyMicBtn = document.getElementById('lobby-mic-btn');
 const hudMicBtn = document.getElementById('hud-mic-btn');
+
+const peerConnections = {};
+const remoteAudios = {};
+const rtcConfig = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' }
+  ]
+};
 
 function updateMicUI() {
   lobbyMicBtn.textContent = micEnabled ? '🎙️ MIC ON' : '🔇 MIC OFF';
@@ -132,22 +141,125 @@ function updateMicUI() {
   hudMicBtn.classList.toggle('active', micEnabled);
 }
 
+function getOrCreatePeer(remoteId) {
+  if (peerConnections[remoteId]) return peerConnections[remoteId];
+  const pc = new RTCPeerConnection(rtcConfig);
+  peerConnections[remoteId] = pc;
+
+  // Agar local mic ready hai to tracks add karo
+  if (micStream) {
+    micStream.getAudioTracks().forEach((t) => pc.addTrack(t, micStream));
+  }
+
+  // Dost ki awaaz aate hi audio element mein play karo
+  pc.ontrack = (event) => {
+    if (!remoteAudios[remoteId]) {
+      const audio = document.createElement('audio');
+      audio.autoplay = true;
+      audio.playsInline = true;
+      document.body.appendChild(audio);
+      remoteAudios[remoteId] = audio;
+    }
+    remoteAudios[remoteId].srcObject = event.streams[0];
+  };
+
+  // ICE candidates Firebase ke through bhejo
+  pc.onicecandidate = (event) => {
+    if (event.candidate) {
+      const candId = 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      set(ref(db, `rooms/${roomCode}/voice/${remoteId}/${myId}/ice/${candId}`), event.candidate.toJSON());
+    }
+  };
+
+  return pc;
+}
+
+function listenForVoiceSignals() {
+  const myInboxRef = ref(db, `rooms/${roomCode}/voice/${myId}`);
+  onValue(myInboxRef, async (snap) => {
+    const senders = snap.val();
+    if (!senders) return;
+
+    for (const senderId of Object.keys(senders)) {
+      const data = senders[senderId];
+      if (!data) continue;
+      const pc = getOrCreatePeer(senderId);
+
+      // Offer receive kiya
+      if (data.offer && !pc.currentRemoteDescription) {
+        await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await set(ref(db, `rooms/${roomCode}/voice/${senderId}/${myId}/answer`), {
+          type: answer.type,
+          sdp: answer.sdp
+        });
+      }
+
+      // Answer receive kiya
+      if (data.answer && pc.signalingState === 'have-local-offer') {
+        await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
+      }
+
+      // ICE candidates receive kiye
+      if (data.ice) {
+        for (const k of Object.keys(data.ice)) {
+          try { await pc.addIceCandidate(new RTCIceCandidate(data.ice[k])); } catch {}
+        }
+      }
+    }
+  });
+}
+
+async function callAllPeers() {
+  const ids = Object.keys(roomPlayersData);
+  for (const id of ids) {
+    if (id === myId) continue;
+    // Duplicate collision se bachne ke liye sirf chhota ID offer bhejega
+    if (myId < id) {
+      const pc = getOrCreatePeer(id);
+      if (pc.signalingState === 'stable' && !pc.remoteDescription) {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await set(ref(db, `rooms/${roomCode}/voice/${id}/${myId}/offer`), {
+          type: offer.type,
+          sdp: offer.sdp
+        });
+      }
+    }
+  }
+}
+
+// Page load hote hi incoming voice signals sunna shuru karo
+listenForVoiceSignals();
+
 async function toggleMic() {
   if (!micEnabled) {
     try {
       if (!micStream) {
-        micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
       }
-      micStream.getAudioTracks().forEach((t) => (t.enabled = true));
+      micStream.getAudioTracks().forEach((t) => {
+        t.enabled = true;
+        // Agar koi peer pehle se bana ho to usme track attach kar do
+        Object.values(peerConnections).forEach((pc) => {
+          const already = pc.getSenders().some((s) => s.track && s.track.id === t.id);
+          if (!already) pc.addTrack(t, micStream);
+        });
+      });
       micEnabled = true;
-      showToast('Mic ON ho gaya!');
+      showToast('Mic ON — Voice connected!');
+      await callAllPeers();
     } catch {
-      showToast('Mic permission allow karo.');
+      showToast('Mic permission allow karo (HTTPS zaroori hai).');
       micEnabled = false;
     }
   } else {
     if (micStream) micStream.getAudioTracks().forEach((t) => (t.enabled = false));
     micEnabled = false;
+    showToast('Mic OFF');
   }
   updateMicUI();
 }
@@ -532,7 +644,10 @@ function enterMatchLocal() {
   endScreen.classList.add('hidden');
   hud.classList.remove('hidden');
   crosshair.classList.remove('hidden');
-  if (isTouchDevice) mobileControls.classList.remove('hidden');
+  if (isTouchDevice) {
+    mobileControls.classList.remove('hidden');
+    applyCustomControlsLayout();
+  }
 
   const sx = (Math.random() - 0.5) * 44;
   const sz = (Math.random() - 0.5) * 44;
@@ -990,6 +1105,7 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
+
 // ================== APPLY SAVED CUSTOM CONTROLS LAYOUT ==================
 function applyCustomControlsLayout() {
   const saved = JSON.parse(localStorage.getItem('tdm_custom_controls') || 'null');
@@ -1007,5 +1123,5 @@ function applyCustomControlsLayout() {
   });
 }
 
-// Page load hote hi aur match start hone par apply kar do
+// Page load hote hi apply kar do
 applyCustomControlsLayout();
