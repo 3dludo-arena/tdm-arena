@@ -379,7 +379,10 @@ let roomPlayersData = {};
 const remoteRigs = {};
 const remoteTargets = {};
 let player = null;
-let isFPS = false, isScope = false, mousePitch = 0.1, firing = false, muzzleFlashTimer = 0;
+let myColorIdx = Math.floor(Math.random() * COLORS.length);
+let isFPS = false, isScope = false;
+let mousePitch = 0.1, targetPitch = 0.1, targetYaw = 0;
+let firing = false, muzzleFlashTimer = 0;
 
 const roomStateRef = ref(db, `rooms/${roomCode}/state`);
 const roomPlayersRef = ref(db, `rooms/${roomCode}/players`);
@@ -399,16 +402,45 @@ function arrangeLobbyRigs() {
   });
 }
 
+// FIX 1: Prevent player from disappearing when sharing link / switching to WhatsApp
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && playerProfile && playerProfile.name) {
+    const payload = {
+      name: playerProfile.name,
+      country: playerProfile.country,
+      colorIdx: myColorIdx,
+      online: true,
+      lastSeen: Date.now()
+    };
+    if (player) {
+      payload.x = Number(player.pos.x.toFixed(2));
+      payload.y = Number(player.pos.y.toFixed(2));
+      payload.z = Number(player.pos.z.toFixed(2));
+      payload.yaw = Number(player.yaw.toFixed(2));
+      payload.hp = player.hp;
+      payload.lives = player.lives;
+      payload.alive = player.alive;
+      payload.eliminated = player.eliminated;
+      payload.kills = player.kills;
+      payload.weapon = player.weapon;
+    }
+    update(myPlayerRef, payload);
+    onDisconnect(myPlayerRef).update({ online: false });
+  }
+});
+
 function joinFirebaseRoom() {
   const startData = {
     name: playerProfile.name,
     country: playerProfile.country,
-    colorIdx: Math.floor(Math.random() * COLORS.length),
+    colorIdx: myColorIdx,
     x: 0, y: 0, z: 22, yaw: 0,
-    hp: MAX_HP, lives: MAX_LIVES, alive: true, eliminated: false, kills: 0, weapon: 'akm'
+    hp: MAX_HP, lives: MAX_LIVES, alive: true, eliminated: false, kills: 0, weapon: 'akm',
+    online: true, lastSeen: Date.now()
   };
   set(myPlayerRef, startData);
-  onDisconnect(myPlayerRef).remove();
+  // FIX 1: Do NOT remove player on temporary disconnect (like opening WhatsApp share sheet)
+  onDisconnect(myPlayerRef).update({ online: false });
 
   onValue(roomPlayersRef, (snap) => {
     roomPlayersData = snap.val() || {};
@@ -457,6 +489,7 @@ function joinFirebaseRoom() {
         rig.group.position.set(ROOM_X + Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
         rig.group.visible = true;
       } else if (id !== myId) {
+        // FIX 3: NEVER overwrite local player's position from Firebase!
         rig.weaponAnchor.visible = true;
         rig.rightArm.rotation.x = Math.PI / 2.6;
         remoteTargets[id] = { x: p.x || 0, y: p.y || 0, z: p.z || 0, yaw: p.yaw || 0 };
@@ -503,6 +536,9 @@ function enterMatchLocal() {
 
   const sx = (Math.random() - 0.5) * 44;
   const sz = (Math.random() - 0.5) * 44;
+  targetYaw = 0;
+  targetPitch = 0.1;
+  mousePitch = 0.1;
   player = {
     pos: new THREE.Vector3(sx, 0, sz),
     yaw: 0, velY: 0, onGround: true,
@@ -680,44 +716,89 @@ window.addEventListener('mousedown', (e) => {
 window.addEventListener('mouseup', () => { if (!isTouchDevice) firing = false; });
 window.addEventListener('mousemove', (e) => {
   if (gameState !== 'playing' || document.pointerLockElement !== canvas || !player) return;
-  player.yaw -= e.movementX * 0.0028;
-  mousePitch = Math.max(-0.5, Math.min(0.6, mousePitch + e.movementY * 0.0022));
+  targetYaw -= e.movementX * 0.0028;
+  targetPitch = Math.max(-0.5, Math.min(0.6, targetPitch + e.movementY * 0.0022));
 });
 
-// Mobile Touch
+// ================== FIX 2: SMOOTH MULTI-TOUCH CONTROLS ==================
 let joyX = 0, joyY = 0;
+let smoothJoyX = 0, smoothJoyY = 0;
+let joyTouchId = null;
 const stick = document.getElementById('joystick-stick');
 const jZone = document.getElementById('joystick-zone');
-jZone.addEventListener('touchmove', (e) => {
+
+const updateJoy = (t) => {
   const rect = jZone.getBoundingClientRect();
-  const t = e.touches[0];
-  let dx = t.clientX - (rect.left + 55), dy = t.clientY - (rect.top + 55);
+  let dx = t.clientX - (rect.left + rect.width / 2);
+  let dy = t.clientY - (rect.top + rect.height / 2);
   const d = Math.hypot(dx, dy);
   if (d > 38) { dx = (dx / d) * 38; dy = (dy / d) * 38; }
   stick.style.transform = `translate(${dx}px, ${dy}px)`;
   joyX = dx / 38; joyY = dy / 38;
-});
-jZone.addEventListener('touchend', () => { joyX = 0; joyY = 0; stick.style.transform = 'translate(0,0)'; });
+};
 
-let lastTouchX = null, lastTouchY = null;
+jZone.addEventListener('touchstart', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  const t = e.changedTouches[0];
+  joyTouchId = t.identifier;
+  updateJoy(t);
+}, { passive: false });
+
+jZone.addEventListener('touchmove', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  for (const t of e.changedTouches) {
+    if (t.identifier === joyTouchId) updateJoy(t);
+  }
+}, { passive: false });
+
+const resetJoy = (e) => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === joyTouchId) {
+      joyTouchId = null; joyX = 0; joyY = 0;
+      stick.style.transform = 'translate(0,0)';
+    }
+  }
+};
+jZone.addEventListener('touchend', resetJoy);
+jZone.addEventListener('touchcancel', resetJoy);
+
+let lookTouchId = null, lastTouchX = 0, lastTouchY = 0;
 const lookZone = document.getElementById('look-zone');
-lookZone.addEventListener('touchstart', (e) => { lastTouchX = e.touches[0].clientX; lastTouchY = e.touches[0].clientY; });
-lookZone.addEventListener('touchmove', (e) => {
-  if (!player || lastTouchX === null) return;
-  const dx = e.touches[0].clientX - lastTouchX;
-  const dy = e.touches[0].clientY - lastTouchY;
-  lastTouchX = e.touches[0].clientX; lastTouchY = e.touches[0].clientY;
-  player.yaw -= dx * 0.006;
-  mousePitch = Math.max(-0.5, Math.min(0.6, mousePitch + dy * 0.004));
-});
-lookZone.addEventListener('touchend', () => { lastTouchX = null; });
+lookZone.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  const t = e.changedTouches[0];
+  lookTouchId = t.identifier;
+  lastTouchX = t.clientX; lastTouchY = t.clientY;
+}, { passive: false });
 
-document.getElementById('m-fire').addEventListener('touchstart', (e) => { e.preventDefault(); firing = true; });
+lookZone.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  if (!player) return;
+  for (const t of e.changedTouches) {
+    if (t.identifier === lookTouchId) {
+      const dx = t.clientX - lastTouchX;
+      const dy = t.clientY - lastTouchY;
+      lastTouchX = t.clientX; lastTouchY = t.clientY;
+      targetYaw -= dx * 0.0055;
+      targetPitch = Math.max(-0.48, Math.min(0.55, targetPitch + dy * 0.004));
+    }
+  }
+}, { passive: false });
+
+const endLook = (e) => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === lookTouchId) lookTouchId = null;
+  }
+};
+lookZone.addEventListener('touchend', endLook);
+lookZone.addEventListener('touchcancel', endLook);
+
+document.getElementById('m-fire').addEventListener('touchstart', (e) => { e.preventDefault(); firing = true; }, { passive: false });
 document.getElementById('m-fire').addEventListener('touchend', () => firing = false);
-document.getElementById('m-scope').addEventListener('touchstart', (e) => { e.preventDefault(); isScope = !isScope; });
-document.getElementById('m-jump').addEventListener('touchstart', (e) => { e.preventDefault(); if (player?.onGround) { player.velY = 7.8; player.onGround = false; } });
-document.getElementById('m-reload').addEventListener('touchstart', (e) => { e.preventDefault(); reloadWeapon(); });
-document.getElementById('m-heal').addEventListener('touchstart', (e) => { e.preventDefault(); if (player?.medkits > 0 && player.hp < MAX_HP) { player.medkits--; player.hp = Math.min(MAX_HP, player.hp + 50); } });
+document.getElementById('m-scope').addEventListener('touchstart', (e) => { e.preventDefault(); isScope = !isScope; }, { passive: false });
+document.getElementById('m-jump').addEventListener('touchstart', (e) => { e.preventDefault(); if (player?.onGround) { player.velY = 7.8; player.onGround = false; } }, { passive: false });
+document.getElementById('m-reload').addEventListener('touchstart', (e) => { e.preventDefault(); reloadWeapon(); }, { passive: false });
+document.getElementById('m-heal').addEventListener('touchstart', (e) => { e.preventDefault(); if (player?.medkits > 0 && player.hp < MAX_HP) { player.medkits--; player.hp = Math.min(MAX_HP, player.hp + 50); } }, { passive: false });
 
 // ================== LOOP ==================
 const clock = new THREE.Clock();
@@ -752,6 +833,7 @@ function animate() {
   }
 
   Object.keys(remoteTargets).forEach((id) => {
+    if (id === myId) return; // Extra guard against self-teleport
     const rig = remoteRigs[id];
     const tgt = remoteTargets[id];
     if (!rig || !tgt) return;
@@ -759,7 +841,7 @@ function animate() {
     rig.group.position.x += (tgt.x - rig.group.position.x) * Math.min(1, dt * 12);
     rig.group.position.y += (tgt.y - rig.group.position.y) * Math.min(1, dt * 12);
     rig.group.position.z += (tgt.z - rig.group.position.z) * Math.min(1, dt * 12);
-    rig.group.rotation.y = tgt.yaw;
+    rig.group.rotation.y += (tgt.yaw - rig.group.rotation.y) * Math.min(1, dt * 12);
     animateWalk(rig, dist > 0.05, dt);
   });
 
@@ -786,6 +868,12 @@ function animate() {
     }
   }
 
+  // Smooth joystick & camera interpolation
+  smoothJoyX += (joyX - smoothJoyX) * Math.min(1, dt * 14);
+  smoothJoyY += (joyY - smoothJoyY) * Math.min(1, dt * 14);
+  player.yaw += (targetYaw - player.yaw) * Math.min(1, dt * 16);
+  mousePitch += (targetPitch - mousePitch) * Math.min(1, dt * 16);
+
   const myRig = remoteRigs[myId];
   let isMoving = false;
   if (player.alive && !player.eliminated) {
@@ -794,8 +882,8 @@ function animate() {
     const mv = new THREE.Vector3();
     if (keys['KeyW']) mv.add(fwd); if (keys['KeyS']) mv.sub(fwd);
     if (keys['KeyD']) mv.add(rgt); if (keys['KeyA']) mv.sub(rgt);
-    if (Math.abs(joyY) > 0.08) mv.addScaledVector(fwd, -joyY);
-    if (Math.abs(joyX) > 0.08) mv.addScaledVector(rgt, joyX);
+    if (Math.abs(smoothJoyY) > 0.04) mv.addScaledVector(fwd, -smoothJoyY);
+    if (Math.abs(smoothJoyX) > 0.04) mv.addScaledVector(rgt, smoothJoyX);
     isMoving = mv.lengthSq() > 0;
     if (isMoving) {
       mv.normalize().multiplyScalar(9.5 * dt);
@@ -902,3 +990,22 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
+// ================== APPLY SAVED CUSTOM CONTROLS LAYOUT ==================
+function applyCustomControlsLayout() {
+  const saved = JSON.parse(localStorage.getItem('tdm_custom_controls') || 'null');
+  if (!saved) return;
+  Object.entries(saved).forEach(([id, cfg]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.style.position = 'fixed';
+    el.style.right = 'auto';
+    el.style.bottom = 'auto';
+    el.style.left = `${cfg.left}%`;
+    el.style.top = `${cfg.top}%`;
+    el.style.transform = `scale(${cfg.scale || 1})`;
+    el.style.transformOrigin = 'top left';
+  });
+}
+
+// Page load hote hi aur match start hone par apply kar do
+applyCustomControlsLayout();

@@ -32,7 +32,6 @@ const WEAPONS = {
 // ================== DOM ==================
 const canvas = document.getElementById('game-canvas');
 const disclaimerScreen = document.getElementById('disclaimer-screen');
-const disclaimerTimerEl = document.getElementById('disclaimer-timer');
 const enterBtn = document.getElementById('enter-btn');
 const profileModal = document.getElementById('profile-modal');
 const playerNameInput = document.getElementById('player-name-input');
@@ -84,11 +83,13 @@ const mobileControlsEl = document.getElementById('mobile-controls');
 const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 let joyX = 0;
 let joyY = 0;
+let smoothJoyX = 0;
+let smoothJoyY = 0;
+let targetYaw = 0;
+let targetPitch = 0.12;
 
 let playerProfile = JSON.parse(localStorage.getItem('tdm_profile') || 'null');
 let gameState = 'disclaimer';
-let disclaimerLeft = 5;
-let disclaimerInterval = null;
 let waitingTimeLeft = 12;
 let waitingInterval = null;
 let isFPS = false;
@@ -121,7 +122,6 @@ function updateProfileUI() {
 }
 
 function openModeScreen() {
-  clearInterval(disclaimerInterval);
   clearInterval(waitingInterval);
   disclaimerScreen.classList.add('hidden');
   profileModal.classList.add('hidden');
@@ -140,7 +140,6 @@ function openModeScreen() {
 }
 
 function openProfileOrMode() {
-  clearInterval(disclaimerInterval);
   disclaimerScreen.classList.add('hidden');
   if (!playerProfile) {
     profileModal.classList.remove('hidden');
@@ -151,16 +150,10 @@ function openProfileOrMode() {
   }
 }
 
-// Skip disclaimer if coming back from Friends Room
+// Skip disclaimer if coming back from Friends Room (no auto-timer)
 if (new URLSearchParams(window.location.search).get('mode') === 'select') {
   updateProfileUI();
   openModeScreen();
-} else {
-  disclaimerInterval = setInterval(() => {
-    disclaimerLeft--;
-    if (disclaimerLeft <= 0) openProfileOrMode();
-    else disclaimerTimerEl.textContent = `Auto-entering in ${disclaimerLeft}s...`;
-  }, 1000);
 }
 
 enterBtn.addEventListener('click', openProfileOrMode);
@@ -302,7 +295,7 @@ scene.add(camera);
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -737,7 +730,11 @@ function spawnFightersInWaitingRoom() {
     };
     attachWeaponsToFighter(fighter);
     fighters.push(fighter);
-    if (isPlayer) player = fighter;
+    if (isPlayer) {
+      player = fighter;
+      targetYaw = player.yaw;
+      targetPitch = mousePitch;
+    }
   }
   updateFpsGunVisibility();
 }
@@ -750,7 +747,7 @@ function enterWaitingRoom() {
   crosshair.classList.add('hidden');
   scopeOverlay.classList.add('hidden');
   scope2xOverlay.classList.add('hidden');
-  if (mobileControlsEl) mobileControlsEl.classList.add('hidden');
+  if (isTouchDevice && mobileControlsEl) mobileControlsEl.classList.remove('hidden');
   waitingHud.classList.remove('hidden');
   isScopeOpen = false;
   if (fpsGunRig) fpsGunRig.visible = false;
@@ -1014,8 +1011,8 @@ window.addEventListener('mouseup', (e) => {
 });
 window.addEventListener('mousemove', (e) => {
   if ((gameState !== 'playing' && gameState !== 'waiting') || document.pointerLockElement !== canvas || !player) return;
-  player.yaw -= e.movementX * 0.0028;
-  mousePitch = Math.max(-0.5, Math.min(0.6, mousePitch + e.movementY * 0.0022));
+  targetYaw -= e.movementX * 0.0028;
+  targetPitch = Math.max(-0.5, Math.min(0.6, targetPitch + e.movementY * 0.0022));
 });
 
 // ================== LOOP ==================
@@ -1067,8 +1064,14 @@ function updatePlayer(dt) {
     return;
   }
 
-  if (keys['ArrowLeft'] || keys['KeyQ']) player.yaw += 2.2 * dt;
-  if (keys['ArrowRight'] || keys['KeyE']) player.yaw -= 2.2 * dt;
+  if (keys['ArrowLeft'] || keys['KeyQ']) targetYaw += 2.2 * dt;
+  if (keys['ArrowRight'] || keys['KeyE']) targetYaw -= 2.2 * dt;
+
+  // Smooth joystick & camera interpolation (lerp)
+  smoothJoyX += (joyX - smoothJoyX) * Math.min(1, dt * 14);
+  smoothJoyY += (joyY - smoothJoyY) * Math.min(1, dt * 14);
+  player.yaw += (targetYaw - player.yaw) * Math.min(1, dt * 16);
+  mousePitch += (targetPitch - mousePitch) * Math.min(1, dt * 16);
 
   const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
   const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
@@ -1078,8 +1081,8 @@ function updatePlayer(dt) {
   if (keys['KeyS']) move.sub(forward);
   if (keys['KeyD']) move.add(right);
   if (keys['KeyA']) move.sub(right);
-  if (Math.abs(joyY) > 0.08) move.addScaledVector(forward, -joyY);
-  if (Math.abs(joyX) > 0.08) move.addScaledVector(right, joyX);
+  if (Math.abs(smoothJoyY) > 0.04) move.addScaledVector(forward, -smoothJoyY);
+  if (Math.abs(smoothJoyX) > 0.04) move.addScaledVector(right, smoothJoyX);
 
   const speed = keys['ShiftLeft'] ? 13 : 9;
   const isMoving = move.lengthSq() > 0;
@@ -1339,58 +1342,125 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// ================== MOBILE TOUCH CONTROLS (RUSH MODE) ==================
+// ================== MOBILE TOUCH CONTROLS (RUSH MODE - SMOOTH MULTI-TOUCH) ==================
 if (isTouchDevice && mobileControlsEl) {
   const jZone = document.getElementById('joystick-zone');
   const stick = document.getElementById('joystick-stick');
+  let joyTouchId = null;
+
   if (jZone && stick) {
-    jZone.addEventListener('touchmove', (e) => {
-      e.preventDefault();
+    const updateJoy = (t) => {
       const rect = jZone.getBoundingClientRect();
-      const t = e.touches[0];
       let dx = t.clientX - (rect.left + rect.width / 2);
       let dy = t.clientY - (rect.top + rect.height / 2);
+      const maxR = 34;
       const d = Math.hypot(dx, dy);
-      if (d > 34) { dx = (dx / d) * 34; dy = (dy / d) * 34; }
+      if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
       stick.style.transform = `translate(${dx}px, ${dy}px)`;
-      joyX = dx / 34;
-      joyY = dy / 34;
+      joyX = dx / maxR;
+      joyY = dy / maxR;
+    };
+
+    jZone.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const t = e.changedTouches[0];
+      joyTouchId = t.identifier;
+      updateJoy(t);
     }, { passive: false });
-    jZone.addEventListener('touchend', () => {
-      joyX = 0; joyY = 0;
-      stick.style.transform = 'translate(0,0)';
-    });
+
+    jZone.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      for (const t of e.changedTouches) {
+        if (t.identifier === joyTouchId) updateJoy(t);
+      }
+    }, { passive: false });
+
+    const resetJoy = (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === joyTouchId) {
+          joyTouchId = null;
+          joyX = 0;
+          joyY = 0;
+          stick.style.transform = 'translate(0px, 0px)';
+        }
+      }
+    };
+    jZone.addEventListener('touchend', resetJoy);
+    jZone.addEventListener('touchcancel', resetJoy);
   }
 
-  let lastTouchX = null, lastTouchY = null;
+  let lookTouchId = null, lastTouchX = 0, lastTouchY = 0;
   const lookZone = document.getElementById('look-zone');
   if (lookZone) {
     lookZone.addEventListener('touchstart', (e) => {
-      lastTouchX = e.touches[0].clientX;
-      lastTouchY = e.touches[0].clientY;
-    });
+      e.preventDefault();
+      const t = e.changedTouches[0];
+      lookTouchId = t.identifier;
+      lastTouchX = t.clientX;
+      lastTouchY = t.clientY;
+    }, { passive: false });
+
     lookZone.addEventListener('touchmove', (e) => {
-      if (!player || lastTouchX === null) return;
-      const dx = e.touches[0].clientX - lastTouchX;
-      const dy = e.touches[0].clientY - lastTouchY;
-      lastTouchX = e.touches[0].clientX;
-      lastTouchY = e.touches[0].clientY;
-      player.yaw -= dx * 0.006;
-      mousePitch = Math.max(-0.5, Math.min(0.6, mousePitch + dy * 0.004));
-    });
-    lookZone.addEventListener('touchend', () => { lastTouchX = null; });
+      e.preventDefault();
+      if (!player) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === lookTouchId) {
+          const dx = t.clientX - lastTouchX;
+          const dy = t.clientY - lastTouchY;
+          lastTouchX = t.clientX;
+          lastTouchY = t.clientY;
+          targetYaw -= dx * 0.0055;
+          targetPitch = Math.max(-0.48, Math.min(0.55, targetPitch + dy * 0.004));
+        }
+      }
+    }, { passive: false });
+
+    const endLook = (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === lookTouchId) lookTouchId = null;
+      }
+    };
+    lookZone.addEventListener('touchend', endLook);
+    lookZone.addEventListener('touchcancel', endLook);
   }
 
-  document.getElementById('m-fire')?.addEventListener('touchstart', (e) => { e.preventDefault(); mouseDown = true; });
-  document.getElementById('m-fire')?.addEventListener('touchend', () => { mouseDown = false; });
-  document.getElementById('m-scope')?.addEventListener('touchstart', (e) => { e.preventDefault(); isScopeOpen = !isScopeOpen; });
-  document.getElementById('m-jump')?.addEventListener('touchstart', (e) => {
-    e.preventDefault();
+  const bindBtn = (id, onDown, onUp) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onDown();
+    }, { passive: false });
+    if (onUp) {
+      el.addEventListener('touchend', (e) => {
+        e.preventDefault();
+        onUp();
+      }, { passive: false });
+      el.addEventListener('touchcancel', onUp);
+    }
+  };
+
+  const weaponOrder = ['akm', 'pistol', 'sniper'];
+  bindBtn('m-change-gun', () => {
+    if (!player) return;
+    const nextIdx = (weaponOrder.indexOf(player.currentWeapon) + 1) % weaponOrder.length;
+    player.currentWeapon = weaponOrder[nextIdx];
+    player.reloadTimer = 0;
+    updateWeaponVisibility(player);
+  });
+  bindBtn('m-fire', () => { mouseDown = true; }, () => { mouseDown = false; });
+  bindBtn('m-scope', () => {
+    isScopeOpen = !isScopeOpen;
+    document.getElementById('m-scope')?.classList.toggle('active', isScopeOpen);
+  });
+  bindBtn('m-jump', () => {
     if (player && player.onGround) { player.velY = 7.8; player.onGround = false; }
   });
-  document.getElementById('m-reload')?.addEventListener('touchstart', (e) => { e.preventDefault(); if (player) startReload(player); });
-  document.getElementById('m-heal')?.addEventListener('touchstart', (e) => {
-    e.preventDefault();
+  bindBtn('m-reload', () => { if (player) startReload(player); });
+  bindBtn('m-heal', () => {
     if (player && player.medkits > 0 && player.hp < MAX_HP) {
       player.medkits--;
       player.hp = Math.min(MAX_HP, player.hp + 50);
@@ -1403,3 +1473,192 @@ if (isTouchDevice && mobileControlsEl) {
 if (slotAkmEl) slotAkmEl.addEventListener('click', () => { if (player) { player.currentWeapon = 'akm'; player.reloadTimer = 0; updateWeaponVisibility(player); } });
 if (slotPistolEl) slotPistolEl.addEventListener('click', () => { if (player) { player.currentWeapon = 'pistol'; player.reloadTimer = 0; updateWeaponVisibility(player); } });
 if (slotSniperEl) slotSniperEl.addEventListener('click', () => { if (player) { player.currentWeapon = 'sniper'; player.reloadTimer = 0; updateWeaponVisibility(player); } });
+
+// ================== CUSTOMIZE CONTROLS EDITOR (PUBG STYLE) ==================
+const CUSTOM_CONTROLS_KEY = 'tdm_custom_controls';
+
+const DEFAULT_EDITOR_STYLES = {
+  'joystick-zone': { left: '22px', bottom: '22px', right: 'auto', top: 'auto', width: '112px', height: '112px' },
+  'm-fire': { right: '66px', bottom: '24px', left: 'auto', top: 'auto', width: '70px', height: '70px' },
+  'm-scope': { right: '77px', bottom: '106px', left: 'auto', top: 'auto', width: '48px', height: '48px' },
+  'm-jump': { right: '14px', bottom: '76px', left: 'auto', top: 'auto', width: '46px', height: '46px' },
+  'm-reload': { right: '146px', bottom: '56px', left: 'auto', top: 'auto', width: '44px', height: '44px' },
+  'm-heal': { right: '14px', bottom: '20px', left: 'auto', top: 'auto', width: '44px', height: '44px' },
+  'm-change-gun': { right: '146px', bottom: '110px', left: 'auto', top: 'auto', width: '44px', height: '44px' }
+};
+
+function applyCustomControlsLayout() {
+  const saved = JSON.parse(localStorage.getItem(CUSTOM_CONTROLS_KEY) || 'null');
+  if (!saved) return;
+  Object.entries(saved).forEach(([id, cfg]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.style.position = 'fixed';
+    el.style.right = 'auto';
+    el.style.bottom = 'auto';
+    el.style.left = `${cfg.left}%`;
+    el.style.top = `${cfg.top}%`;
+    el.style.transform = `scale(${cfg.scale || 1})`;
+    el.style.transformOrigin = 'top left';
+  });
+}
+
+// Page load hote hi saved layout apply kar do
+applyCustomControlsLayout();
+
+const controlsOpenBtn = document.getElementById('controls-open-btn');
+const controlsEditor = document.getElementById('controls-editor');
+const editorSaveBtn = document.getElementById('editor-save-btn');
+const editorResetBtn = document.getElementById('editor-reset-btn');
+const editorCloseBtn = document.getElementById('editor-close-btn');
+const editorSlider = document.getElementById('editor-size-slider');
+const editorLabel = document.getElementById('editor-selected-label');
+const editItems = document.querySelectorAll('.edit-item');
+
+let selectedEditItem = null;
+
+function resetEditorToDefault() {
+  editItems.forEach((item) => {
+    const id = item.dataset.id;
+    const def = DEFAULT_EDITOR_STYLES[id];
+    if (def) {
+      item.style.left = def.left;
+      item.style.top = def.top;
+      item.style.right = def.right;
+      item.style.bottom = def.bottom;
+      item.style.width = def.width;
+      item.style.height = def.height;
+    }
+    item.dataset.scale = '1';
+    item.style.transform = 'scale(1)';
+    item.style.transformOrigin = 'top left';
+    item.classList.remove('selected');
+
+    // Real game button ka inline style bhi clear kar do
+    const realEl = document.getElementById(id);
+    if (realEl) {
+      realEl.style.position = '';
+      realEl.style.left = '';
+      realEl.style.top = '';
+      realEl.style.right = '';
+      realEl.style.bottom = '';
+      realEl.style.transform = '';
+      realEl.style.transformOrigin = '';
+    }
+  });
+  selectedEditItem = null;
+  if (editorSlider) editorSlider.value = 1;
+  if (editorLabel) editorLabel.textContent = 'Default restored!';
+}
+
+function loadPositionsIntoEditor() {
+  const saved = JSON.parse(localStorage.getItem(CUSTOM_CONTROLS_KEY) || 'null');
+  if (!saved) {
+    resetEditorToDefault();
+    if (editorLabel) editorLabel.textContent = 'Select a button to resize';
+    return;
+  }
+  editItems.forEach((item) => {
+    const id = item.dataset.id;
+    const cfg = saved[id];
+    if (cfg) {
+      item.style.right = 'auto';
+      item.style.bottom = 'auto';
+      item.style.left = `${cfg.left}%`;
+      item.style.top = `${cfg.top}%`;
+      item.dataset.scale = cfg.scale || 1;
+      item.style.transform = `scale(${cfg.scale || 1})`;
+      item.style.transformOrigin = 'top left';
+    }
+  });
+}
+
+if (controlsOpenBtn && controlsEditor) {
+  controlsOpenBtn.addEventListener('click', () => {
+    loadPositionsIntoEditor();
+    controlsEditor.classList.remove('hidden');
+  });
+
+  editorCloseBtn?.addEventListener('click', () => {
+    controlsEditor.classList.add('hidden');
+  });
+
+  editItems.forEach((item) => {
+    let dragging = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
+
+    const startDrag = (clientX, clientY) => {
+      if (selectedEditItem) selectedEditItem.classList.remove('selected');
+      selectedEditItem = item;
+      item.classList.add('selected');
+      const sc = parseFloat(item.dataset.scale || '1');
+      if (editorSlider) editorSlider.value = sc;
+      if (editorLabel) editorLabel.textContent = `${item.dataset.id.toUpperCase()} (${Math.round(sc * 100)}%)`;
+
+      const rect = item.getBoundingClientRect();
+      dragging = true;
+      startX = clientX;
+      startY = clientY;
+      origLeft = rect.left;
+      origTop = rect.top;
+      item.style.right = 'auto';
+      item.style.bottom = 'auto';
+      item.style.left = `${origLeft}px`;
+      item.style.top = `${origTop}px`;
+    };
+
+    const moveDrag = (clientX, clientY) => {
+      if (!dragging) return;
+      const newLeft = Math.max(0, Math.min(window.innerWidth - 40, origLeft + (clientX - startX)));
+      const newTop = Math.max(0, Math.min(window.innerHeight - 40, origTop + (clientY - startY)));
+      item.style.left = `${newLeft}px`;
+      item.style.top = `${newTop}px`;
+    };
+
+    const endDrag = () => { dragging = false; };
+
+    item.addEventListener('mousedown', (e) => { startDrag(e.clientX, e.clientY); });
+    window.addEventListener('mousemove', (e) => { moveDrag(e.clientX, e.clientY); });
+    window.addEventListener('mouseup', endDrag);
+
+    item.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      const t = e.touches[0];
+      startDrag(t.clientX, t.clientY);
+    }, { passive: false });
+    item.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      const t = e.touches[0];
+      moveDrag(t.clientX, t.clientY);
+    }, { passive: false });
+    item.addEventListener('touchend', endDrag);
+  });
+
+  editorSlider?.addEventListener('input', () => {
+    if (!selectedEditItem) return;
+    const sc = parseFloat(editorSlider.value);
+    selectedEditItem.dataset.scale = sc;
+    selectedEditItem.style.transform = `scale(${sc})`;
+    selectedEditItem.style.transformOrigin = 'top left';
+    if (editorLabel) editorLabel.textContent = `${selectedEditItem.dataset.id.toUpperCase()} (${Math.round(sc * 100)}%)`;
+  });
+
+  editorSaveBtn?.addEventListener('click', () => {
+    const data = {};
+    editItems.forEach((item) => {
+      const rect = item.getBoundingClientRect();
+      data[item.dataset.id] = {
+        left: Number(((rect.left / window.innerWidth) * 100).toFixed(2)),
+        top: Number(((rect.top / window.innerHeight) * 100).toFixed(2)),
+        scale: parseFloat(item.dataset.scale || '1')
+      };
+    });
+    localStorage.setItem(CUSTOM_CONTROLS_KEY, JSON.stringify(data));
+    applyCustomControlsLayout();
+    controlsEditor.classList.add('hidden');
+  });
+
+  editorResetBtn?.addEventListener('click', () => {
+    localStorage.removeItem(CUSTOM_CONTROLS_KEY);
+    resetEditorToDefault();
+  });
+}
