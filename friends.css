@@ -130,7 +130,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f17; t
 .scope-2x-dot { position: absolute; top: 50%; left: 50%; width: 6px; height: 6px; background: #22c55e; border-radius: 50%; transform: translate(-50%,-50%); }
 .scope-label { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); font-size: 11px; font-weight: 800; color: #f59e0b; }
 
-/* MOBILE TOUCH CONTROLS (BGMI-STYLE CLUSTER) */
+/* MOBILE TOUCH CONTROLS (BGMI-STYLE CLUSTER - NO JUMP) */
 #mobile-controls { position: fixed; inset: 0; pointer-events: none; z-index: 50; touch-action: none; }
 #look-zone { position: fixed; top: 0; right: 0; width: 60%; height: 100%; pointer-events: auto; touch-action: none; z-index: 45; }
 
@@ -166,18 +166,27 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f17; t
 .m-btn:active { background: rgba(34,197,94,0.85); transform: scale(0.92); }
 
 #m-fire {
-  width: 70px; height: 70px; right: 52px; bottom: 10px;
-  background: rgba(239,68,68,0.82); border-color: #fecaca; font-size: 24px;
+  width: 72px; height: 72px; right: 44px; bottom: 14px;
+  background: rgba(239,68,68,0.85); border-color: #fecaca;
 }
 #m-scope {
-  width: 48px; height: 48px; right: 63px; bottom: 92px;
-  background: rgba(56,189,248,0.35); border-color: #7dd3fc;
+  width: 50px; height: 50px; right: 55px; bottom: 98px;
+  background: rgba(56,189,248,0.4); border-color: #7dd3fc;
 }
-#m-jump { width: 46px; height: 46px; right: 0; bottom: 62px; }
-#m-reload { width: 44px; height: 44px; right: 132px; bottom: 42px; }
+#m-scope.active {
+  background: rgba(34,197,94,0.85); border-color: #86efac;
+}
+#m-reload {
+  width: 46px; height: 46px; right: 128px; bottom: 26px;
+}
 #m-heal {
-  width: 44px; height: 44px; right: 0; bottom: 6px;
-  background: rgba(34,197,94,0.45); border-color: #86efac;
+  width: 46px; height: 46px; right: 0; bottom: 26px;
+  background: rgba(34,197,94,0.5); border-color: #86efac;
+}
+#m-change-gun {
+  width: 44px; height: 44px; right: 128px; bottom: 88px;
+  background: rgba(245,158,11,0.45); border-color: #fcd34d;
+  font-size: 14px;
 }
 
 /* MOBILE LANDSCAPE COMPACT OVERRIDES */

@@ -97,7 +97,7 @@
       <div class="stat-pill">ALIVE: <span id="alive-count">1</span>/8</div>
       <div class="stat-pill">KILLS: <span id="kill-count">0</span></div>
       <div class="stat-pill">LIVES: <span id="lives-count">❤️❤️❤️</span></div>
-      <div class="stat-pill cam-pill" id="cam-toggle-btn">[V] <span id="cam-mode">TPS</span></div>
+      <div class="stat-pill cam-pill" id="cam-toggle-btn"><span id="cam-mode">TPS</span></div>
       <div class="stat-pill mic-pill" id="hud-mic-btn">🔇 MIC OFF</div>
     </div>
 
@@ -140,11 +140,15 @@
     </div>
     <div id="look-zone"></div>
     <div class="mobile-buttons">
-      <button id="m-fire" class="m-btn m-fire">🔥</button>
-      <button id="m-scope" class="m-btn">🔭</button>
-      <button id="m-jump" class="m-btn">⬆️</button>
-      <button id="m-reload" class="m-btn">🔄</button>
-      <button id="m-heal" class="m-btn">➕</button>
+      <button id="m-change-gun" class="m-btn" type="button" title="Change Gun">🔁</button>
+      <button id="m-scope" class="m-btn" type="button" title="Scope">🎯</button>
+      <button id="m-reload" class="m-btn" type="button" title="Reload">🔄</button>
+      <button id="m-heal" class="m-btn" type="button" title="Health">➕</button>
+      <button id="m-fire" class="m-btn m-fire" type="button" title="Fire">
+        <svg viewBox="0 0 24 24" width="32" height="32" fill="#fff">
+          <path d="M12 2c-1.5 0-3 2.5-3 5v11h6V7c0-2.5-1.5-5-3-5zm-3 17v2h6v-2H9z"/>
+        </svg>
+      </button>
     </div>
   </div>
 

@@ -151,7 +151,7 @@ function getOrCreatePeer(remoteId) {
     micStream.getAudioTracks().forEach((t) => pc.addTrack(t, micStream));
   }
 
-  // Dost ki awaaz aate hi audio element mein play karo
+  // Dost ki awaaz aate hi audio element mein play karo (Brave/Android autoplay fix)
   pc.ontrack = (event) => {
     if (!remoteAudios[remoteId]) {
       const audio = document.createElement('audio');
@@ -161,6 +161,7 @@ function getOrCreatePeer(remoteId) {
       remoteAudios[remoteId] = audio;
     }
     remoteAudios[remoteId].srcObject = event.streams[0];
+    remoteAudios[remoteId].play().catch(() => {});
   };
 
   // ICE candidates Firebase ke through bhejo
@@ -686,7 +687,10 @@ function showMatchEnd(winnerId) {
   tbody.innerHTML = '';
   Object.keys(roomPlayersData)
     .map((id) => ({ id, ...roomPlayersData[id] }))
-    .sort((a, b) => (b.kills || 0) - (a.kills || 0))
+    .sort((a, b) => {
+      if (!!a.eliminated !== !!b.eliminated) return a.eliminated ? 1 : -1;
+      return (b.kills || 0) - (a.kills || 0);
+    })
     .forEach((p, i) => {
       tbody.innerHTML += `<tr><td>#${i + 1}</td><td>${p.name}</td><td>${p.kills || 0}</td><td>${p.eliminated ? 'OUT' : 'WINNER'}</td></tr>`;
     });
@@ -908,12 +912,25 @@ const endLook = (e) => {
 lookZone.addEventListener('touchend', endLook);
 lookZone.addEventListener('touchcancel', endLook);
 
-document.getElementById('m-fire').addEventListener('touchstart', (e) => { e.preventDefault(); firing = true; }, { passive: false });
-document.getElementById('m-fire').addEventListener('touchend', () => firing = false);
-document.getElementById('m-scope').addEventListener('touchstart', (e) => { e.preventDefault(); isScope = !isScope; }, { passive: false });
-document.getElementById('m-jump').addEventListener('touchstart', (e) => { e.preventDefault(); if (player?.onGround) { player.velY = 7.8; player.onGround = false; } }, { passive: false });
-document.getElementById('m-reload').addEventListener('touchstart', (e) => { e.preventDefault(); reloadWeapon(); }, { passive: false });
-document.getElementById('m-heal').addEventListener('touchstart', (e) => { e.preventDefault(); if (player?.medkits > 0 && player.hp < MAX_HP) { player.medkits--; player.hp = Math.min(MAX_HP, player.hp + 50); } }, { passive: false });
+const weaponOrder = ['akm', 'pistol', 'sniper'];
+document.getElementById('m-change-gun')?.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  if (!player) return;
+  const nextIdx = (weaponOrder.indexOf(player.weapon) + 1) % weaponOrder.length;
+  player.weapon = weaponOrder[nextIdx];
+  player.reload = 0;
+}, { passive: false });
+
+document.getElementById('m-fire')?.addEventListener('touchstart', (e) => { e.preventDefault(); firing = true; }, { passive: false });
+document.getElementById('m-fire')?.addEventListener('touchend', () => firing = false);
+document.getElementById('m-scope')?.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  isScope = !isScope;
+  document.getElementById('m-scope')?.classList.toggle('active', isScope);
+}, { passive: false });
+document.getElementById('m-jump')?.addEventListener('touchstart', (e) => { e.preventDefault(); if (player?.onGround) { player.velY = 7.8; player.onGround = false; } }, { passive: false });
+document.getElementById('m-reload')?.addEventListener('touchstart', (e) => { e.preventDefault(); reloadWeapon(); }, { passive: false });
+document.getElementById('m-heal')?.addEventListener('touchstart', (e) => { e.preventDefault(); if (player?.medkits > 0 && player.hp < MAX_HP) { player.medkits--; player.hp = Math.min(MAX_HP, player.hp + 50); } }, { passive: false });
 
 // ================== LOOP ==================
 const clock = new THREE.Clock();
