@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { getDatabase, ref, set, update, onValue, onDisconnect } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
+import { getDatabase, ref, set, push, update, onValue, onChildAdded, onDisconnect } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 
 // ================== FIREBASE SETUP ==================
 const firebaseConfig = {
@@ -21,8 +21,8 @@ const db = getDatabase(app);
 // ================== CONFIG ==================
 const ARENA_HALF = 44;
 const ROOM_X = 240;
-const MAX_LIVES = 3;
 const MAX_HP = 100;
+const WIN_KILLS = 10;
 
 const WEAPONS = {
   akm: { name: 'M416', damage: 15, fireRate: 0.10, magSize: 30, reloadTime: 0.55, range: 95, spread: 0.015 },
@@ -31,9 +31,10 @@ const WEAPONS = {
 };
 const COLORS = [0xf59e0b, 0x3b82f6, 0x10b981, 0xa855f7, 0xec4899, 0x14b8a6, 0xf97316, 0xef4444];
 
-// ================== ROOM CODE & ID ==================
+// ================== 6-DIGIT NUMERIC ROOM CODE & ID ==================
 const params = new URLSearchParams(window.location.search);
-const roomCode = (params.get('room') || '').toUpperCase() || Math.random().toString(36).substring(2, 8).toUpperCase();
+const rawRoom = (params.get('room') || '').replace(/\D/g, '').slice(0, 6);
+const roomCode = rawRoom.length === 6 ? rawRoom : Math.floor(100000 + Math.random() * 900000).toString();
 const roomUrl = `${window.location.origin}${window.location.pathname}?room=${roomCode}`;
 const myId = 'p_' + Math.random().toString(36).substring(2, 10);
 
@@ -63,8 +64,9 @@ document.getElementById('share-btn').addEventListener('click', async () => {
 });
 
 document.getElementById('join-code-btn').addEventListener('click', () => {
-  const val = (document.getElementById('join-code-input').value || '').trim().toUpperCase();
-  if (val.length >= 4) window.location.href = `friends.html?room=${val}`;
+  const val = (document.getElementById('join-code-input').value || '').replace(/\D/g, '').slice(0, 6);
+  if (val.length === 6) window.location.href = `friends.html?room=${val}`;
+  else showToast('6-digit number code daalo!');
 });
 
 // ================== DOM ==================
@@ -120,19 +122,46 @@ function playShotSound(isAkm) {
   osc.start(now); osc.stop(now + 0.15);
 }
 
-// ================== MIC & WEBRTC VOICE CHAT ==================
+// ================== HD MESH WEBRTC VOICE CHAT (FROM LUDO ENGINE) ==================
 let micStream = null, micEnabled = false;
+let voiceAudioCtx = null;
 const lobbyMicBtn = document.getElementById('lobby-mic-btn');
 const hudMicBtn = document.getElementById('hud-mic-btn');
 
-const peerConnections = {};
+const voicePeers = {};
 const remoteAudios = {};
+const peerGainNodes = {};
+
 const rtcConfig = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' }
-  ]
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    {
+      urls: [
+        'turn:free.expressturn.com:3478',
+        'turn:free.expressturn.com:3478?transport=tcp'
+      ],
+      username: '000000002110118367',
+      credential: 'cFaS4OeWE1qx9UoVgx/jo3Ym2Lw='
+    }
+  ],
+  iceCandidatePoolSize: 6,
+  bundlePolicy: 'max-bundle',
+  rtcpMuxPolicy: 'require'
 };
+
+function getPairKey(id1, id2) {
+  return [id1, id2].sort().join('_');
+}
+
+function tuneOpusSdp(sdp) {
+  if (!sdp) return sdp;
+  return sdp.replace(
+    /(a=fmtp:111 [^\r\n]+)/g,
+    '$1;stereo=0;sprop-stereo=0;maxaveragebitrate=48000;useinbandfec=1;usedtx=0'
+  );
+}
 
 function updateMicUI() {
   lobbyMicBtn.textContent = micEnabled ? '🎙️ MIC ON' : '🔇 MIC OFF';
@@ -141,126 +170,226 @@ function updateMicUI() {
   hudMicBtn.classList.toggle('active', micEnabled);
 }
 
-function getOrCreatePeer(remoteId) {
-  if (peerConnections[remoteId]) return peerConnections[remoteId];
-  const pc = new RTCPeerConnection(rtcConfig);
-  peerConnections[remoteId] = pc;
-
-  // Agar local mic ready hai to tracks add karo
-  if (micStream) {
-    micStream.getAudioTracks().forEach((t) => pc.addTrack(t, micStream));
+function attachPeerRemoteStream(peerId, stream) {
+  let remoteAudio = remoteAudios[peerId];
+  if (!remoteAudio) {
+    remoteAudio = document.createElement('audio');
+    remoteAudio.id = `remote-audio-${peerId}`;
+    remoteAudio.autoplay = true;
+    remoteAudio.playsInline = true;
+    document.body.appendChild(remoteAudio);
+    remoteAudios[peerId] = remoteAudio;
   }
+  if (remoteAudio.srcObject === stream) return;
 
-  // Dost ki awaaz aate hi audio element mein play karo (Brave/Android autoplay fix)
-  pc.ontrack = (event) => {
-    if (!remoteAudios[remoteId]) {
-      const audio = document.createElement('audio');
-      audio.autoplay = true;
-      audio.playsInline = true;
-      document.body.appendChild(audio);
-      remoteAudios[remoteId] = audio;
+  remoteAudio.srcObject = stream;
+  remoteAudio.muted = false;
+  remoteAudio.volume = 1.0;
+
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      if (!voiceAudioCtx) voiceAudioCtx = new AudioCtx();
+      if (voiceAudioCtx.state === 'suspended') voiceAudioCtx.resume().catch(() => {});
+      const source = voiceAudioCtx.createMediaStreamSource(stream);
+      const compressor = voiceAudioCtx.createDynamicsCompressor();
+      compressor.threshold.value = -24;
+      compressor.knee.value = 20;
+      compressor.ratio.value = 4;
+      compressor.attack.value = 0.005;
+      compressor.release.value = 0.15;
+
+      const gainNode = voiceAudioCtx.createGain();
+      gainNode.gain.value = 1.35;
+      peerGainNodes[peerId] = gainNode;
+
+      source.connect(compressor);
+      compressor.connect(gainNode);
+      gainNode.connect(voiceAudioCtx.destination);
+      remoteAudio.muted = true;
     }
-    remoteAudios[remoteId].srcObject = event.streams[0];
-    remoteAudios[remoteId].play().catch(() => {});
-  };
+  } catch {}
 
-  // ICE candidates Firebase ke through bhejo
-  pc.onicecandidate = (event) => {
-    if (event.candidate) {
-      const candId = 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-      set(ref(db, `rooms/${roomCode}/voice/${remoteId}/${myId}/ice/${candId}`), event.candidate.toJSON());
-    }
-  };
-
-  return pc;
+  remoteAudio.play().catch(() => {
+    const unlock = () => {
+      if (voiceAudioCtx && voiceAudioCtx.state === 'suspended') voiceAudioCtx.resume().catch(() => {});
+      remoteAudio.play().catch(() => {});
+      window.removeEventListener('pointerdown', unlock);
+    };
+    window.addEventListener('pointerdown', unlock);
+  });
 }
 
-function listenForVoiceSignals() {
-  const myInboxRef = ref(db, `rooms/${roomCode}/voice/${myId}`);
-  onValue(myInboxRef, async (snap) => {
-    const senders = snap.val();
-    if (!senders) return;
+function setupPeerConnection(peerId) {
+  if (peerId === myId || voicePeers[peerId]) return;
 
-    for (const senderId of Object.keys(senders)) {
-      const data = senders[senderId];
-      if (!data) continue;
-      const pc = getOrCreatePeer(senderId);
+  const pairKey = getPairKey(myId, peerId);
+  const isInitiator = (myId < peerId);
+  const isPolite = !isInitiator;
 
-      // Offer receive kiya
-      if (data.offer && !pc.currentRemoteDescription) {
-        await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+  const descRef = ref(db, `rooms/${roomCode}/meshVoice/${pairKey}/desc`);
+  const myIceRef = ref(db, `rooms/${roomCode}/meshVoice/${pairKey}/ice_${myId}`);
+  const peerIceRef = ref(db, `rooms/${roomCode}/meshVoice/${pairKey}/ice_${peerId}`);
+  const myReadyRef = ref(db, `rooms/${roomCode}/meshVoice/${pairKey}/ready_${myId}`);
+  const peerReadyRef = ref(db, `rooms/${roomCode}/meshVoice/${pairKey}/ready_${peerId}`);
+
+  const pc = new RTCPeerConnection(rtcConfig);
+  const state = { pc, makingOffer: false, ignoreOffer: false, pendingIce: [] };
+  voicePeers[peerId] = state;
+
+  if (micStream) {
+    const track = micStream.getAudioTracks()[0];
+    if (track) pc.addTrack(track, micStream);
+  }
+
+  pc.ontrack = (event) => {
+    if (event.receiver && 'playoutDelayHint' in event.receiver) {
+      event.receiver.playoutDelayHint = 0.06;
+    }
+    const stream = (event.streams && event.streams[0]) ? event.streams[0] : new MediaStream([event.track]);
+    attachPeerRemoteStream(peerId, stream);
+  };
+
+  pc.oniceconnectionstatechange = () => {
+    const st = pc.iceConnectionState;
+    if (st === 'disconnected' || st === 'failed') {
+      if (pc.restartIce) pc.restartIce();
+    }
+  };
+
+  pc.onicecandidate = ({ candidate }) => {
+    if (candidate) push(myIceRef, candidate.toJSON());
+  };
+
+  pc.onnegotiationneeded = async () => {
+    try {
+      state.makingOffer = true;
+      const offer = await pc.createOffer();
+      offer.sdp = tuneOpusSdp(offer.sdp);
+      await pc.setLocalDescription(offer);
+      await set(descRef, {
+        from: myId,
+        description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp },
+        ts: Date.now()
+      });
+    } catch {} finally {
+      state.makingOffer = false;
+    }
+  };
+
+  onValue(descRef, async (snap) => {
+    const data = snap.val();
+    if (!data || data.from === myId || !data.description) return;
+
+    const description = data.description;
+    const offerCollision = (description.type === 'offer') && (state.makingOffer || pc.signalingState !== 'stable');
+    state.ignoreOffer = !isPolite && offerCollision;
+    if (state.ignoreOffer) return;
+
+    try {
+      await pc.setRemoteDescription(new RTCSessionDescription(description));
+      while (state.pendingIce.length > 0) {
+        const cand = state.pendingIce.shift();
+        try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch {}
+      }
+
+      pc.getTransceivers().forEach((t) => {
+        if (t.receiver && t.receiver.track && t.receiver.track.kind === 'audio') {
+          t.direction = 'sendrecv';
+        }
+      });
+
+      if (description.type === 'offer') {
         const answer = await pc.createAnswer();
+        answer.sdp = tuneOpusSdp(answer.sdp);
         await pc.setLocalDescription(answer);
-        await set(ref(db, `rooms/${roomCode}/voice/${senderId}/${myId}/answer`), {
-          type: answer.type,
-          sdp: answer.sdp
+        await set(descRef, {
+          from: myId,
+          description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp },
+          ts: Date.now()
         });
       }
+    } catch {}
+  });
 
-      // Answer receive kiya
-      if (data.answer && pc.signalingState === 'have-local-offer') {
-        await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
-      }
+  onChildAdded(peerIceRef, async (snap) => {
+    const cand = snap.val();
+    if (!cand) return;
+    if (pc.remoteDescription) {
+      try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch {}
+    } else {
+      state.pendingIce.push(cand);
+    }
+  });
 
-      // ICE candidates receive kiye
-      if (data.ice) {
-        for (const k of Object.keys(data.ice)) {
-          try { await pc.addIceCandidate(new RTCIceCandidate(data.ice[k])); } catch {}
-        }
-      }
+  set(myReadyRef, true);
+  onValue(peerReadyRef, (snap) => {
+    if (snap.val() && isInitiator && pc.getTransceivers().length === 0) {
+      pc.addTransceiver('audio', { direction: 'sendrecv' });
     }
   });
 }
 
-async function callAllPeers() {
-  const ids = Object.keys(roomPlayersData);
-  for (const id of ids) {
-    if (id === myId) continue;
-    // Duplicate collision se bachne ke liye sirf chhota ID offer bhejega
-    if (myId < id) {
-      const pc = getOrCreatePeer(id);
-      if (pc.signalingState === 'stable' && !pc.remoteDescription) {
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        await set(ref(db, `rooms/${roomCode}/voice/${id}/${myId}/offer`), {
-          type: offer.type,
-          sdp: offer.sdp
-        });
-      }
-    }
-  }
+function ensureMeshPeers() {
+  Object.keys(roomPlayersData).forEach((id) => {
+    if (id !== myId) setupPeerConnection(id);
+  });
 }
 
-// Page load hote hi incoming voice signals sunna shuru karo
-listenForVoiceSignals();
-
 async function toggleMic() {
-  if (!micEnabled) {
-    try {
-      if (!micStream) {
-        micStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-        });
-      }
-      micStream.getAudioTracks().forEach((t) => {
-        t.enabled = true;
-        // Agar koi peer pehle se bana ho to usme track attach kar do
-        Object.values(peerConnections).forEach((pc) => {
-          const already = pc.getSenders().some((s) => s.track && s.track.id === t.id);
-          if (!already) pc.addTrack(t, micStream);
-        });
+  if (voiceAudioCtx && voiceAudioCtx.state === 'suspended') {
+    voiceAudioCtx.resume().catch(() => {});
+  }
+  try {
+    if (!micStream) {
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          sampleRate: 48000,
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
       });
+      const audioTrack = micStream.getAudioTracks()[0];
+
+      for (const peerId of Object.keys(voicePeers)) {
+        const state = voicePeers[peerId];
+        const pc = state.pc;
+        const transceiver = pc.getTransceivers().find((t) =>
+          (t.sender && (!t.sender.track || t.sender.track.kind === 'audio')) ||
+          (t.receiver && t.receiver.track && t.receiver.track.kind === 'audio')
+        );
+        if (transceiver) {
+          transceiver.direction = 'sendrecv';
+          await transceiver.sender.replaceTrack(audioTrack);
+        } else {
+          pc.addTrack(audioTrack, micStream);
+        }
+        // Force fresh offer so remote player receives audio immediately
+        try {
+          const pairKey = getPairKey(myId, peerId);
+          const offer = await pc.createOffer({ offerToReceiveAudio: true });
+          offer.sdp = tuneOpusSdp(offer.sdp);
+          await pc.setLocalDescription(offer);
+          await set(ref(db, `rooms/${roomCode}/meshVoice/${pairKey}/desc`), {
+            from: myId,
+            description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp },
+            ts: Date.now()
+          });
+        } catch {}
+      }
+
       micEnabled = true;
-      showToast('Mic ON — Voice connected!');
-      await callAllPeers();
-    } catch {
-      showToast('Mic permission allow karo (HTTPS zaroori hai).');
-      micEnabled = false;
+      showToast('🔊 Mic ON — HD Voice Live');
+    } else {
+      micEnabled = !micEnabled;
+      micStream.getAudioTracks().forEach((t) => (t.enabled = micEnabled));
+      showToast(micEnabled ? '🎙️ Mic ON' : '🔇 Mic OFF');
     }
-  } else {
-    if (micStream) micStream.getAudioTracks().forEach((t) => (t.enabled = false));
+  } catch (err) {
+    showToast('Mic Error: ' + (err.message || 'Permission allow karo (HTTPS zaroori hai).'));
     micEnabled = false;
-    showToast('Mic OFF');
   }
   updateMicUI();
 }
@@ -485,6 +614,16 @@ function attachAllTpsWeapons() {
   Object.values(remoteRigs).forEach(attachTpsWeapons);
 }
 
+// ================== HELPER: RESET SCOPE ==================
+function resetScope() {
+  isScope = false;
+  scopeOverlay.classList.add('hidden');
+  scope2xOverlay.classList.add('hidden');
+  document.getElementById('m-scope')?.classList.remove('active');
+  camera.fov = 65;
+  camera.updateProjectionMatrix();
+}
+
 // ================== FIRST-TIME PROFILE & FIREBASE JOIN ==================
 let playerProfile = JSON.parse(localStorage.getItem('tdm_profile') || 'null');
 let gameState = 'lobby';
@@ -496,6 +635,7 @@ let myColorIdx = Math.floor(Math.random() * COLORS.length);
 let isFPS = false, isScope = false;
 let mousePitch = 0.1, targetPitch = 0.1, targetYaw = 0;
 let firing = false, muzzleFlashTimer = 0;
+let lastShieldUntil = 0;
 
 const roomStateRef = ref(db, `rooms/${roomCode}/state`);
 const roomPlayersRef = ref(db, `rooms/${roomCode}/players`);
@@ -515,7 +655,6 @@ function arrangeLobbyRigs() {
   });
 }
 
-// FIX 1: Prevent player from disappearing when sharing link / switching to WhatsApp
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && playerProfile && playerProfile.name) {
     const payload = {
@@ -531,9 +670,8 @@ document.addEventListener('visibilitychange', () => {
       payload.z = Number(player.pos.z.toFixed(2));
       payload.yaw = Number(player.yaw.toFixed(2));
       payload.hp = player.hp;
-      payload.lives = player.lives;
-      payload.alive = player.alive;
-      payload.eliminated = player.eliminated;
+      payload.alive = true;
+      payload.eliminated = false;
       payload.kills = player.kills;
       payload.weapon = player.weapon;
     }
@@ -548,17 +686,18 @@ function joinFirebaseRoom() {
     country: playerProfile.country,
     colorIdx: myColorIdx,
     x: 0, y: 0, z: 22, yaw: 0,
-    hp: MAX_HP, lives: MAX_LIVES, alive: true, eliminated: false, kills: 0, weapon: 'akm',
+    hp: MAX_HP, alive: true, eliminated: false, kills: 0, weapon: 'akm',
+    shieldUntil: 0,
     online: true, lastSeen: Date.now()
   };
   set(myPlayerRef, startData);
-  // FIX 1: Do NOT remove player on temporary disconnect (like opening WhatsApp share sheet)
   onDisconnect(myPlayerRef).update({ online: false });
 
   onValue(roomPlayersRef, (snap) => {
     roomPlayersData = snap.val() || {};
     const ids = Object.keys(roomPlayersData);
     document.getElementById('player-count').textContent = ids.length;
+    ensureMeshPeers();
 
     if (gameState === 'lobby') {
       if (ids.length >= 2) {
@@ -602,17 +741,16 @@ function joinFirebaseRoom() {
         rig.group.position.set(ROOM_X + Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
         rig.group.visible = true;
       } else if (id !== myId) {
-        // FIX 3: NEVER overwrite local player's position from Firebase!
         rig.weaponAnchor.visible = true;
         rig.rightArm.rotation.x = Math.PI / 2.6;
         remoteTargets[id] = { x: p.x || 0, y: p.y || 0, z: p.z || 0, yaw: p.yaw || 0 };
-        rig.group.visible = p.alive !== false && !p.eliminated;
+        rig.group.visible = true;
       }
     });
 
     if (gameState === 'playing' && ids.length >= 2) {
-      const notElim = ids.filter((id) => !roomPlayersData[id].eliminated);
-      if (notElim.length <= 1) showMatchEnd(notElim[0]);
+      const winner = ids.find((id) => (roomPlayersData[id].kills || 0) >= WIN_KILLS);
+      if (winner) showMatchEnd(winner);
     }
   });
 
@@ -645,6 +783,7 @@ function enterMatchLocal() {
   endScreen.classList.add('hidden');
   hud.classList.remove('hidden');
   crosshair.classList.remove('hidden');
+  resetScope();
   if (isTouchDevice) {
     mobileControls.classList.remove('hidden');
     applyCustomControlsLayout();
@@ -655,45 +794,56 @@ function enterMatchLocal() {
   targetYaw = 0;
   targetPitch = 0.1;
   mousePitch = 0.1;
+  lastShieldUntil = Date.now() + 3000;
   player = {
     pos: new THREE.Vector3(sx, 0, sz),
     yaw: 0, velY: 0, onGround: true,
-    hp: MAX_HP, lives: MAX_LIVES, alive: true, eliminated: false, kills: 0, medkits: 3, weapon: 'akm',
+    hp: MAX_HP, alive: true, eliminated: false, kills: 0, medkits: 3, weapon: 'akm',
     ammo: { akm: { mag: 30, res: 220 }, pistol: { mag: 10, res: 40 }, sniper: { mag: 5, res: 20 } },
     cd: 0, reload: 0, recoil: 0
   };
-  update(myPlayerRef, { x: sx, y: 0, z: sz, hp: MAX_HP, lives: MAX_LIVES, alive: true, eliminated: false, kills: 0 });
+  update(myPlayerRef, {
+    x: sx, y: 0, z: sz, hp: MAX_HP, alive: true, eliminated: false, kills: 0,
+    shieldUntil: lastShieldUntil
+  });
   gameState = 'playing';
+  if (voiceAudioCtx && voiceAudioCtx.state === 'suspended') voiceAudioCtx.resume().catch(() => {});
+  Object.values(remoteAudios).forEach((a) => a.play().catch(() => {}));
+  updateMicUI();
   if (!isTouchDevice) canvas.requestPointerLock?.();
 }
 
 function showMatchEnd(winnerId) {
   if (gameState === 'ended') return;
   gameState = 'ended';
-  isScope = false;
+  resetScope();
   fpsRig.visible = false;
-  camera.fov = 65;
-  camera.updateProjectionMatrix();
   document.exitPointerLock?.();
   hud.classList.add('hidden');
   mobileControls.classList.add('hidden');
   crosshair.classList.add('hidden');
-  scopeOverlay.classList.add('hidden');
-  scope2xOverlay.classList.add('hidden');
   endScreen.classList.remove('hidden');
   endTitleEl.textContent = winnerId === myId ? 'VICTORY! #1' : 'MATCH OVER';
 
   const tbody = document.getElementById('leaderboard-body');
   tbody.innerHTML = '';
-  Object.keys(roomPlayersData)
-    .map((id) => ({ id, ...roomPlayersData[id] }))
-    .sort((a, b) => {
-      if (!!a.eliminated !== !!b.eliminated) return a.eliminated ? 1 : -1;
-      return (b.kills || 0) - (a.kills || 0);
+  const seen = new Set();
+  const rows = Object.keys(roomPlayersData)
+    .filter((id) => {
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
     })
-    .forEach((p, i) => {
-      tbody.innerHTML += `<tr><td>#${i + 1}</td><td>${p.name}</td><td>${p.kills || 0}</td><td>${p.eliminated ? 'OUT' : 'WINNER'}</td></tr>`;
-    });
+    .map((id) => ({
+      id,
+      ...roomPlayersData[id],
+      kills: id === myId && player ? Math.max(player.kills, roomPlayersData[id].kills || 0) : (roomPlayersData[id].kills || 0)
+    }))
+    .sort((a, b) => (b.kills || 0) - (a.kills || 0));
+
+  rows.forEach((p, i) => {
+    tbody.innerHTML += `<tr><td>#${i + 1}</td><td>${p.name}</td><td>${p.kills || 0}</td><td>${p.id === winnerId ? 'WINNER' : 'FINISHED'}</td></tr>`;
+  });
 }
 
 function returnToLobbyLocal() {
@@ -702,26 +852,20 @@ function returnToLobbyLocal() {
   hud.classList.add('hidden');
   mobileControls.classList.add('hidden');
   crosshair.classList.add('hidden');
-  scopeOverlay.classList.add('hidden');
-  scope2xOverlay.classList.add('hidden');
   endScreen.classList.add('hidden');
   lobbyOverlay.classList.remove('hidden');
   fpsRig.visible = false;
-  isScope = false;
-
-  // Reset Zoom (FOV) back to normal in Lobby!
-  camera.fov = 65;
-  camera.updateProjectionMatrix();
+  resetScope();
 
   gameState = 'lobby';
   document.exitPointerLock?.();
 
   update(myPlayerRef, {
     hp: MAX_HP,
-    lives: MAX_LIVES,
     alive: true,
     eliminated: false,
-    kills: 0
+    kills: 0,
+    shieldUntil: 0
   });
 
   arrangeLobbyRigs();
@@ -746,7 +890,7 @@ function reloadWeapon() {
 }
 
 function fire(dir) {
-  if (!player || !player.alive || player.eliminated || player.reload > 0 || player.cd > 0) return;
+  if (!player || !player.alive || player.reload > 0 || player.cd > 0) return;
   const w = WEAPONS[player.weapon], a = player.ammo[player.weapon];
   if (a.mag <= 0) { reloadWeapon(); return; }
   a.mag--; player.cd = w.fireRate;
@@ -764,7 +908,7 @@ function fire(dir) {
   Object.keys(roomPlayersData).forEach((id) => {
     if (id === myId) return;
     const t = roomPlayersData[id];
-    if (!t || t.alive === false || t.eliminated) return;
+    if (!t || t.alive === false) return;
     const tPos = new THREE.Vector3(t.x || 0, t.y || 0, t.z || 0);
     const pt = new THREE.Vector3();
     if (ray.intersectSphere(new THREE.Sphere(tPos.clone().add(new THREE.Vector3(0, 1.96, 0)), 0.36), pt)) {
@@ -778,6 +922,11 @@ function fire(dir) {
 
   if (hitId) {
     const t = roomPlayersData[hitId];
+    if (t.shieldUntil && Date.now() < t.shieldUntil) {
+      showToast('🛡️ Player Shield Active!');
+      return;
+    }
+
     spawnRedSmoke(new THREE.Vector3(t.x || 0, t.y || 0, t.z || 0));
     hitMarker.style.opacity = '1';
     hitMarker.style.borderColor = isHead ? '#facc15' : '#ef4444';
@@ -787,16 +936,16 @@ function fire(dir) {
     const newHp = (t.hp ?? MAX_HP) - dmg;
 
     if (newHp <= 0) {
-      const newLives = (t.lives ?? MAX_LIVES) - 1;
       player.kills++;
-      if (newLives <= 0) {
-        update(ref(db, `rooms/${roomCode}/players/${hitId}`), { hp: 0, lives: 0, alive: false, eliminated: true });
-      } else {
-        update(ref(db, `rooms/${roomCode}/players/${hitId}`), {
-          hp: MAX_HP, lives: newLives, alive: true,
-          x: (Math.random() - 0.5) * 44, z: (Math.random() - 0.5) * 44
-        });
-      }
+      update(myPlayerRef, { kills: player.kills });
+      update(ref(db, `rooms/${roomCode}/players/${hitId}`), {
+        hp: MAX_HP,
+        alive: true,
+        eliminated: false,
+        shieldUntil: Date.now() + 3000,
+        x: (Math.random() - 0.5) * 44,
+        z: (Math.random() - 0.5) * 44
+      });
     } else {
       update(ref(db, `rooms/${roomCode}/players/${hitId}`), { hp: newHp });
     }
@@ -839,7 +988,7 @@ window.addEventListener('mousemove', (e) => {
   targetPitch = Math.max(-0.5, Math.min(0.6, targetPitch + e.movementY * 0.0022));
 });
 
-// ================== FIX 2: SMOOTH MULTI-TOUCH CONTROLS ==================
+// ================== SMOOTH MULTI-TOUCH CONTROLS ==================
 let joyX = 0, joyY = 0;
 let smoothJoyX = 0, smoothJoyY = 0;
 let joyTouchId = null;
@@ -965,16 +1114,22 @@ function animate() {
   }
 
   Object.keys(remoteTargets).forEach((id) => {
-    if (id === myId) return; // Extra guard against self-teleport
+    if (id === myId) return;
     const rig = remoteRigs[id];
     const tgt = remoteTargets[id];
     if (!rig || !tgt) return;
+    rig.group.visible = true;
     const dist = Math.hypot(tgt.x - rig.group.position.x, tgt.z - rig.group.position.z);
-    rig.group.position.x += (tgt.x - rig.group.position.x) * Math.min(1, dt * 12);
-    rig.group.position.y += (tgt.y - rig.group.position.y) * Math.min(1, dt * 12);
-    rig.group.position.z += (tgt.z - rig.group.position.z) * Math.min(1, dt * 12);
+    if (dist > 15) {
+      // Lobby (X=240) ya respawn se seedha snap karo taaki gayab na dikhe
+      rig.group.position.set(tgt.x, tgt.y, tgt.z);
+    } else {
+      rig.group.position.x += (tgt.x - rig.group.position.x) * Math.min(1, dt * 12);
+      rig.group.position.y += (tgt.y - rig.group.position.y) * Math.min(1, dt * 12);
+      rig.group.position.z += (tgt.z - rig.group.position.z) * Math.min(1, dt * 12);
+    }
     rig.group.rotation.y += (tgt.yaw - rig.group.rotation.y) * Math.min(1, dt * 12);
-    animateWalk(rig, dist > 0.05, dt);
+    animateWalk(rig, dist > 0.05 && dist <= 15, dt);
   });
 
   if (gameState !== 'playing' || !player) {
@@ -985,8 +1140,11 @@ function animate() {
   const myData = roomPlayersData[myId];
   if (myData) {
     if (typeof myData.hp === 'number') player.hp = myData.hp;
-    if (typeof myData.lives === 'number') player.lives = myData.lives;
-    if (myData.eliminated) { player.eliminated = true; player.alive = false; }
+    if (typeof myData.shieldUntil === 'number' && myData.shieldUntil > lastShieldUntil) {
+      lastShieldUntil = myData.shieldUntil;
+      resetScope();
+      showToast('🛡️ Respawned! 3s Shield Active');
+    }
   }
 
   if (player.cd > 0) player.cd -= dt;
@@ -1000,7 +1158,6 @@ function animate() {
     }
   }
 
-  // Smooth joystick & camera interpolation
   smoothJoyX += (joyX - smoothJoyX) * Math.min(1, dt * 14);
   smoothJoyY += (joyY - smoothJoyY) * Math.min(1, dt * 14);
   player.yaw += (targetYaw - player.yaw) * Math.min(1, dt * 16);
@@ -1008,7 +1165,7 @@ function animate() {
 
   const myRig = remoteRigs[myId];
   let isMoving = false;
-  if (player.alive && !player.eliminated) {
+  if (player.alive) {
     const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
     const rgt = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
     const mv = new THREE.Vector3();
@@ -1082,8 +1239,6 @@ function animate() {
     }
 
     if (firing) fire(aim);
-  } else if (myRig) {
-    myRig.group.visible = false;
   }
 
   for (let i = tracers.length - 1; i >= 0; i--) {
@@ -1099,10 +1254,10 @@ function animate() {
     if (s.life <= 0) { scene.remove(s.mesh); smokeParticles.splice(i, 1); }
   }
 
-  const aliveCount = Object.values(roomPlayersData).filter((p) => !p.eliminated).length;
+  const aliveCount = Object.keys(roomPlayersData).length;
   document.getElementById('alive-count').textContent = aliveCount;
   document.getElementById('kill-count').textContent = player.kills;
-  document.getElementById('lives-count').textContent = '❤️'.repeat(Math.max(0, player.lives)) || 'OUT';
+  document.getElementById('lives-count').textContent = `TARGET: ${WIN_KILLS}`;
   document.getElementById('hp-bar').style.width = `${(player.hp / MAX_HP) * 100}%`;
   document.getElementById('hp-text').textContent = `${Math.ceil(player.hp)} / ${MAX_HP}`;
   document.getElementById('weapon-name').textContent = player.reload > 0 ? 'RELOADING...' : WEAPONS[player.weapon].name;
@@ -1140,5 +1295,4 @@ function applyCustomControlsLayout() {
   });
 }
 
-// Page load hote hi apply kar do
 applyCustomControlsLayout();
